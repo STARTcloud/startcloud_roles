@@ -62,18 +62,6 @@
   roles:
     - role: startcloud.startcloud_roles.motd
 
-- name: Gate SSH logins on pam-ciba push approval
-  hosts: pam_ciba
-  serial: 1
-  any_errors_fatal: true
-  become: true
-  gather_facts: true
-  tags: [pam-ciba]
-  roles:
-    - role: startcloud.startcloud_roles.lockdown
-      lockdown_rotate_user: false
-      lockdown_pam_ciba: true
-
 - name: Point every proxied node at its proxy
   hosts: system_proxy
   serial: 1
@@ -396,6 +384,18 @@
       ansible.builtin.fail:
         msg: "The run never reached {{ update_summary_unreached | join(', ') }}"
       when: update_summary_unreached | length > 0
+
+- name: Gate SSH logins on pam-ciba push approval
+  hosts: pam_ciba
+  serial: 1
+  any_errors_fatal: true
+  become: true
+  gather_facts: true
+  tags: [pam-ciba]
+  roles:
+    - role: startcloud.startcloud_roles.lockdown
+      lockdown_rotate_user: false
+      lockdown_pam_ciba: true
 
 - name: Renew the controller's certificates
   hosts: controllers
