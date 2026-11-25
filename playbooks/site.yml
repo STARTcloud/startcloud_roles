@@ -127,11 +127,12 @@
             name: startcloud.startcloud_roles.dependencies
           when: update_extra_repos is not defined
 
-        - name: "Upgrading the packages with the node's own repository list"
+        - name: "Upgrading the packages with the node's own repository and package lists"
           ansible.builtin.include_role:
             name: startcloud.startcloud_roles.dependencies
           vars:
             extra_repos: "{{ update_extra_repos }}"
+            extra_packages: "{{ update_extra_packages }}"
           when: update_extra_repos is defined
 
         - name: "Waiting for the Galera node to report Synced and Primary"

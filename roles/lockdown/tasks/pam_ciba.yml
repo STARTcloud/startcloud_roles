@@ -7,6 +7,13 @@
       - lockdown_pam_ciba_users | length > 0
     fail_msg: "lockdown_pam_ciba needs lockdown_pam_ciba_issuer, lockdown_pam_ciba_client_id and at least one entry in lockdown_pam_ciba_users"
 
+- name: "Placing the STARTcloud repository that ships pam-ciba"
+  ansible.builtin.include_role:
+    name: startcloud.startcloud_roles.dependencies
+  vars:
+    dependencies_upgrade: false
+    dependencies_install_packages: false
+
 - name: "Installing pam-ciba"
   ansible.builtin.apt:
     name: pam-ciba

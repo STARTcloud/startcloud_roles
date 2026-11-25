@@ -78,7 +78,7 @@ ansible-playbook -i inventory/home.yml site.yml --tags update --diff -e reboots_
 
 A node that carries `galera_node: true` is upgraded only while it reads `Synced` in a `Primary` cluster, and the run waits for it to read so again after its upgrade and after its reboot before the next node starts.
 
-A node that carries `dependencies_install_packages: false` is upgraded and never given a package it does not have; one that carries `dependencies_upgrade: false` only reports what is upgradable. A node that carries `update_extra_repos` passes that list to the role as its whole repository list, in place of the one the role's vars file holds.
+A node that carries `dependencies_install_packages: false` is upgraded and never given a package it does not have; one that carries `dependencies_upgrade: false` only reports what is upgradable. A node that carries `update_extra_repos` and `update_extra_packages` passes those lists to the role as its whole repository and extra-package lists, in place of the ones the role's vars file holds.
 
 A Proxmox host that rebooted is not done until every guest it starts on boot reports running again. The last play of an update run lists the nodes still waiting for a reboot or an update, and fails the run, with the window's mail, on any node it never reached.
 

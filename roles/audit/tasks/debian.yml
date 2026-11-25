@@ -25,6 +25,7 @@
     mode: "0640"
   register: audit_rules
   notify: "Loading the audit rules"
+  when: not (ansible_check_mode and audit_install is changed)
 
 - name: "Recording that the new rules take effect at the next reboot"
   ansible.builtin.set_fact:
