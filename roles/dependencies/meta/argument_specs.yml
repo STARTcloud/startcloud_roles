@@ -69,11 +69,15 @@ argument_specs:
       dependencies_windows_reboot:
         type: bool
         default: false
-        description: Let the Windows update path reboot the node as many times as its updates need; off leaves the reboot to the caller.
+        description: Let the Windows update path reboot the node once after the install when the updates ask for it; off leaves the reboot to the caller.
       dependencies_windows_reboot_timeout:
         type: int
         default: 1200
-        description: Seconds the Windows update path waits for the node to come back from each reboot.
+        description: Seconds the Windows update path waits for the node to come back from its reboot.
+      dependencies_windows_update_timeout:
+        type: int
+        default: 14400
+        description: Seconds the Windows install may run before the task fails, since the module has no limit of its own and WinRM ends a shell at eight hours.
       dependencies_mirror:
         type: str
         default: ""

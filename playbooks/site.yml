@@ -103,7 +103,8 @@
         subject: "{{ maintenance_name | default(inventory_hostname) }}: maintenance window opening"
         body: >-
           Package updates, container images, Windows updates and the certificate renewal run now, one node at a time,
-          with a reboot where a node asks for one. The first failure stops the window and mails the log.
+          with a reboot where a node asks for one. A node that fails mails the log; a Windows node that fails is
+          passed over and the window goes on, any other failure stops the window.
 
 - name: Update every node
   hosts: vms:pis:!controllers
@@ -200,7 +201,6 @@
 - name: Update every Windows node
   hosts: windows
   serial: 1
-  any_errors_fatal: true
   gather_facts: true
   tags: [update, maintenance]
   tasks:
@@ -213,7 +213,11 @@
             dependencies_windows_update: true
             dependencies_windows_reboot: "{{ (reboots_allowed | default(false) | bool) and not (reboot_never | default(false) | bool) }}"
       rescue:
-        - name: "Mailing that the window failed"
+        - name: "Recording the failed update"
+          ansible.builtin.set_fact:
+            update_failed: true
+
+        - name: "Mailing that the node failed"
           community.general.mail:
             host: "{{ maintenance_mail_host }}"
             port: "{{ maintenance_mail_port }}"
@@ -223,7 +227,7 @@
             from: "{{ maintenance_mail_from }}"
             to: "{{ maintenance_mail_to }}"
             subject: "{{ maintenance_name | default(inventory_hostname) }}: maintenance window FAILED on {{ inventory_hostname }}"
-            body: "A step failed on {{ inventory_hostname }} and the run stopped there; nothing after it ran. The log of the run is attached."
+            body: "The update of {{ inventory_hostname }} failed and the window went on to the next node. The log so far is attached."
             attach:
               - "{{ lookup('env', 'HOME') }}/ansible.log"
           delegate_to: "{{ groups['controllers'] | first }}"
@@ -232,7 +236,7 @@
             - maintenance_mail_host is defined
             - groups['controllers'] | default([]) | length > 0
 
-        - name: "Stopping the run"
+        - name: "Marking the node failed"
           ansible.builtin.fail:
             msg: "The update of {{ inventory_hostname }} failed"
 
@@ -347,6 +351,12 @@
           {{ hostvars | dict2items | selectattr('value.dependencies_updates_pending', 'defined')
              | selectattr('value.dependencies_updates_pending') | map(attribute='key') | list }}
 
+    - name: "Collecting the nodes whose update failed"
+      ansible.builtin.set_fact:
+        update_summary_failed: >-
+          {{ hostvars | dict2items | selectattr('value.update_failed', 'defined')
+             | selectattr('value.update_failed') | map(attribute='key') | list }}
+
     - name: "Collecting the nodes the run never reached"
       ansible.builtin.set_fact:
         update_summary_unreached: >-
@@ -354,6 +364,7 @@
              | unique | reject('in', groups['controllers'] | default([]))
              | select('in', lookup('ansible.builtin.inventory_hostnames', ansible_limit | default('all')))
              | reject('in', hostvars | dict2items | selectattr('value.dependencies_reboot_required', 'defined') | map(attribute='key') | list)
+             | reject('in', update_summary_failed)
              | list }}
 
     - name: "Reporting the run"
@@ -362,6 +373,7 @@
           reboots_pending_on: "{{ update_summary_needing }}"
           rebooted: "{{ update_summary_rebooted }}"
           updates_pending_on: "{{ update_summary_pending }}"
+          failed: "{{ update_summary_failed }}"
           unreached: "{{ update_summary_unreached }}"
 
     - name: "Mailing that the window missed nodes"
@@ -426,7 +438,10 @@
         from: "{{ maintenance_mail_from }}"
         to: "{{ maintenance_mail_to }}"
         subject: "{{ maintenance_name | default(inventory_hostname) }}: maintenance window done"
-        body: "Every step finished. The log of the run is attached."
+        body: >-
+          {{ 'Every step finished.' if update_summary_failed | default([]) | length == 0
+             else 'Every step ran; the update failed on ' ~ (update_summary_failed | join(', ')) ~ '.' }}
+          The log of the run is attached.
         attach:
           - "{{ lookup('env', 'HOME') }}/ansible.log"
       become: false

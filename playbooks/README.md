@@ -60,7 +60,7 @@ A group the site does not have is declared with no hosts, so every play finds it
 | `system-proxy` | `system_proxy` | Writes the system-wide and package-manager proxy settings |
 | `proxies` | `proxies` | Installs HAProxy with the site's template named by `haproxy_cfg`, keepalived with the site's VRRP values, and squid where `squid_proxy` is set |
 | `update` | `vms`, `pis`, then `windows`, then `hypervisors`, then `controllers`, then `openwrt` | Upgrades packages one node at a time, updates compose containers where `container_compose_update` is set, reboots where allowed, waits for a rebooted host's boot-time guests to run again, reports what still waits, fails on any node it never reached, then upgrades the access points |
-| `maintenance` | the `update` groups and `controllers` | The maintenance window: a mail that it opens, the `update` plays with reboots allowed, the certificate renewal on the controller, a mail that it is done with the log attached, and the controller's own reboot last; a failing node mails the log and stops the run |
+| `maintenance` | the `update` groups and `controllers` | The maintenance window: a mail that it opens, the `update` plays with reboots allowed, the certificate renewal on the controller, a mail that it is done with the log attached, and the controller's own reboot last; a failing node mails the log, a Windows node is then passed over and the run goes on, any other node stops the run |
 | `pam-ciba` | `pam_ciba` | Gates SSH logins on push approval, after the `update` plays have placed every node's repositories and packages |
 | `certificates` | `controllers`, then `certificates` | Issues or adopts the controller's certificates by DNS-01, then pushes them to every target |
 | `opnsense` | `firewalls` | Applies the pending OPNsense updates through the firmware API, installs the baseline packages and the repositories in `opnsense_repos`, issues the web GUI certificate through the ACME client, reboots where allowed, places root's key and the web GUI sign-in through the OpenID Provider |
@@ -80,7 +80,7 @@ A node that carries `galera_node: true` is upgraded only while it reads `Synced`
 
 A node that carries `dependencies_install_packages: false` is upgraded and never given a package it does not have; one that carries `dependencies_upgrade: false` only reports what is upgradable. A node that carries `update_extra_repos` and `update_extra_packages` passes those lists to the role as its whole repository and extra-package lists, in place of the ones the role's vars file holds.
 
-A Proxmox host that rebooted is not done until every guest it starts on boot reports running again. The last play of an update run lists the nodes still waiting for a reboot or an update, and fails the run, with the window's mail, on any node it never reached.
+A Windows node's install runs for at most `dependencies_windows_update_timeout` seconds, 14400 by default, because the update module has no limit of its own and WinRM ends a shell at eight hours; a node that fails is mailed and the run goes on to the next node. A Proxmox host that rebooted is not done until every guest it starts on boot reports running again. The last play of an update run lists the nodes that rebooted, still wait, or failed, and fails the run, with the window's mail, on any node it never reached.
 
 An OPNsense firewall applies every pending update as one job and reboots only when the run allows it:
 
