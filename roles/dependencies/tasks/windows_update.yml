@@ -15,6 +15,18 @@
   register: dependencies_windows_installed
   when: dependencies_upgrade | bool
 
+- name: "Installing the definition updates"
+  ansible.windows.win_updates:
+    category_names:
+      - DefinitionUpdates
+    state: installed
+    reboot: false
+  async: "{{ dependencies_windows_update_timeout }}"
+  poll: 60
+  register: dependencies_windows_definitions
+  ignore_errors: true
+  when: dependencies_upgrade | bool
+
 - name: "Rebooting the node for its updates"
   ansible.windows.win_reboot:
     reboot_timeout: "{{ dependencies_windows_reboot_timeout }}"

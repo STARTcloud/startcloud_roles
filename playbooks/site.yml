@@ -103,8 +103,8 @@
         subject: "{{ maintenance_name | default(inventory_hostname) }}: maintenance window opening"
         body: >-
           Package updates, container images, Windows updates and the certificate renewal run now, one node at a time,
-          with a reboot where a node asks for one. A node that fails mails the log; a Windows node that fails is
-          passed over and the window goes on, any other failure stops the window.
+          with a reboot where a node asks for one. A node that fails mails the log; a Windows node that fails or a
+          node never reached is passed over and the window goes on, any other failure stops the window.
 
 - name: Update every node
   hosts: vms:pis:!controllers
@@ -140,7 +140,7 @@
           ansible.builtin.command: mysql -uroot -N -s -e "SHOW STATUS WHERE Variable_name IN ('wsrep_local_state_comment','wsrep_cluster_status')"
           register: update_galera_after
           until: update_galera_after.stdout is search('Synced') and update_galera_after.stdout is search('status\\s+Primary')
-          retries: "{{ galera_sync_retries | default(120) }}"
+          retries: "{{ galera_sync_retries | default(600) }}"
           delay: 1
           changed_when: false
           when: galera_node | default(false) | bool
@@ -168,7 +168,7 @@
           ansible.builtin.command: mysql -uroot -N -s -e "SHOW STATUS WHERE Variable_name IN ('wsrep_local_state_comment','wsrep_cluster_status')"
           register: update_galera_rebooted
           until: update_galera_rebooted.stdout is search('Synced') and update_galera_rebooted.stdout is search('status\\s+Primary')
-          retries: "{{ galera_sync_retries | default(120) }}"
+          retries: "{{ galera_sync_retries | default(600) }}"
           delay: 1
           changed_when: false
           when:
@@ -186,8 +186,7 @@
             to: "{{ maintenance_mail_to }}"
             subject: "{{ maintenance_name | default(inventory_hostname) }}: maintenance window FAILED on {{ inventory_hostname }}"
             body: "A step failed on {{ inventory_hostname }} and the run stopped there; nothing after it ran. The log of the run is attached."
-            attach:
-              - "{{ lookup('env', 'HOME') }}/ansible.log"
+            attach: "{{ [lookup('env', 'ANSIBLE_LOG_PATH')] | select | list }}"
           delegate_to: "{{ groups['controllers'] | first }}"
           become: false
           when:
@@ -201,6 +200,7 @@
 - name: Update every Windows node
   hosts: windows
   serial: 1
+  ignore_unreachable: true
   gather_facts: true
   tags: [update, maintenance]
   tasks:
@@ -217,28 +217,32 @@
           ansible.builtin.set_fact:
             update_failed: true
 
-        - name: "Mailing that the node failed"
-          community.general.mail:
-            host: "{{ maintenance_mail_host }}"
-            port: "{{ maintenance_mail_port }}"
-            username: "{{ maintenance_mail_username }}"
-            password: "{{ maintenance_mail_password }}"
-            secure: try
-            from: "{{ maintenance_mail_from }}"
-            to: "{{ maintenance_mail_to }}"
-            subject: "{{ maintenance_name | default(inventory_hostname) }}: maintenance window FAILED on {{ inventory_hostname }}"
-            body: "The update of {{ inventory_hostname }} failed and the window went on to the next node. The log so far is attached."
-            attach:
-              - "{{ lookup('env', 'HOME') }}/ansible.log"
-          delegate_to: "{{ groups['controllers'] | first }}"
-          become: false
-          when:
-            - maintenance_mail_host is defined
-            - groups['controllers'] | default([]) | length > 0
+    - name: "Recording the update the node dropped out of"
+      ansible.builtin.set_fact:
+        update_failed: true
+      when: >-
+        (dependencies_windows_available is defined and dependencies_windows_available is unreachable)
+        or (dependencies_windows_installed is defined and dependencies_windows_installed is unreachable)
+        or (dependencies_windows_rebooted is defined and dependencies_windows_rebooted is unreachable)
 
-        - name: "Marking the node failed"
-          ansible.builtin.fail:
-            msg: "The update of {{ inventory_hostname }} failed"
+    - name: "Mailing that the node failed"
+      community.general.mail:
+        host: "{{ maintenance_mail_host }}"
+        port: "{{ maintenance_mail_port }}"
+        username: "{{ maintenance_mail_username }}"
+        password: "{{ maintenance_mail_password }}"
+        secure: try
+        from: "{{ maintenance_mail_from }}"
+        to: "{{ maintenance_mail_to }}"
+        subject: "{{ maintenance_name | default(inventory_hostname) }}: maintenance window FAILED on {{ inventory_hostname }}"
+        body: "The update of {{ inventory_hostname }} failed and the window went on to the next node. The log so far is attached."
+        attach: "{{ [lookup('env', 'ANSIBLE_LOG_PATH')] | select | list }}"
+      delegate_to: "{{ groups['controllers'] | first }}"
+      become: false
+      when:
+        - update_failed | default(false) | bool
+        - maintenance_mail_host is defined
+        - groups['controllers'] | default([]) | length > 0
 
 - name: Update every host
   hosts: hypervisors:!controllers
@@ -305,8 +309,7 @@
             to: "{{ maintenance_mail_to }}"
             subject: "{{ maintenance_name | default(inventory_hostname) }}: maintenance window FAILED on {{ inventory_hostname }}"
             body: "A step failed on {{ inventory_hostname }} and the run stopped there; nothing after it ran. The log of the run is attached."
-            attach:
-              - "{{ lookup('env', 'HOME') }}/ansible.log"
+            attach: "{{ [lookup('env', 'ANSIBLE_LOG_PATH')] | select | list }}"
           delegate_to: "{{ groups['controllers'] | first }}"
           become: false
           when:
@@ -376,28 +379,6 @@
           failed: "{{ update_summary_failed }}"
           unreached: "{{ update_summary_unreached }}"
 
-    - name: "Mailing that the window missed nodes"
-      community.general.mail:
-        host: "{{ maintenance_mail_host }}"
-        port: "{{ maintenance_mail_port }}"
-        username: "{{ maintenance_mail_username }}"
-        password: "{{ maintenance_mail_password }}"
-        secure: try
-        from: "{{ maintenance_mail_from }}"
-        to: "{{ maintenance_mail_to }}"
-        subject: "{{ maintenance_name | default(inventory_hostname) }}: maintenance window FAILED, nodes never reached"
-        body: "The run never reached {{ update_summary_unreached | join(', ') }} and stopped there; nothing after it ran. The log of the run is attached."
-        attach:
-          - "{{ lookup('env', 'HOME') }}/ansible.log"
-      when:
-        - update_summary_unreached | length > 0
-        - maintenance_mail_host is defined
-
-    - name: "Stopping the run on the nodes it never reached"
-      ansible.builtin.fail:
-        msg: "The run never reached {{ update_summary_unreached | join(', ') }}"
-      when: update_summary_unreached | length > 0
-
 - name: Gate SSH logins on pam-ciba push approval
   hosts: pam_ciba
   serial: 1
@@ -422,6 +403,28 @@
       changed_when: "'No renewals were attempted' not in maintenance_renewal.stdout"
       when: ssl_dns01_certs | default([]) | length > 0
 
+- name: Issue and renew the controller's certificates
+  hosts: controllers
+  any_errors_fatal: true
+  become: true
+  gather_facts: true
+  tags: [certificates, maintenance]
+  roles:
+    - role: startcloud.startcloud_roles.ssl
+      ssl_push: false
+      ssl_push_fortigate: false
+      ssl_push_netscaler: false
+
+- name: Push the certificates to every target
+  hosts: certificates
+  serial: 1
+  any_errors_fatal: true
+  become: true
+  gather_facts: true
+  tags: [certificates, maintenance]
+  roles:
+    - role: startcloud.startcloud_roles.ssl
+
 - name: Close the maintenance window
   hosts: controllers
   become: true
@@ -439,11 +442,12 @@
         to: "{{ maintenance_mail_to }}"
         subject: "{{ maintenance_name | default(inventory_hostname) }}: maintenance window done"
         body: >-
-          {{ 'Every step finished.' if update_summary_failed | default([]) | length == 0
-             else 'Every step ran; the update failed on ' ~ (update_summary_failed | join(', ')) ~ '.' }}
+          {{ 'Every step finished.' if (update_summary_failed | default([]) | length == 0 and update_summary_unreached | default([]) | length == 0)
+             else 'Every step ran.' }}
+          {{ ('The update failed on ' ~ (update_summary_failed | join(', ')) ~ '.') if update_summary_failed | default([]) | length > 0 else '' }}
+          {{ ('The run never reached ' ~ (update_summary_unreached | join(', ')) ~ '.') if update_summary_unreached | default([]) | length > 0 else '' }}
           The log of the run is attached.
-        attach:
-          - "{{ lookup('env', 'HOME') }}/ansible.log"
+        attach: "{{ [lookup('env', 'ANSIBLE_LOG_PATH')] | select | list }}"
       become: false
       run_once: true
 
@@ -454,28 +458,6 @@
         - reboots_allowed | default(false) | bool
         - not (reboot_never | default(false) | bool)
         - dependencies_reboot_required | default(false) | bool
-
-- name: Issue and renew the controller's certificates
-  hosts: controllers
-  any_errors_fatal: true
-  become: true
-  gather_facts: true
-  tags: [certificates]
-  roles:
-    - role: startcloud.startcloud_roles.ssl
-      ssl_push: false
-      ssl_push_fortigate: false
-      ssl_push_netscaler: false
-
-- name: Push the certificates to every target
-  hosts: certificates
-  serial: 1
-  any_errors_fatal: true
-  become: true
-  gather_facts: true
-  tags: [certificates]
-  roles:
-    - role: startcloud.startcloud_roles.ssl
 
 - name: Update every OPNsense firewall and install its baseline packages and certificate
   hosts: firewalls

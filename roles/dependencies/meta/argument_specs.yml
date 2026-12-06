@@ -64,8 +64,10 @@ argument_specs:
       dependencies_windows_categories:
         type: list
         elements: str
-        default: [SecurityUpdates, CriticalUpdates, UpdateRollups, Updates, DefinitionUpdates]
-        description: Windows Update categories the update path searches and installs.
+        default: [SecurityUpdates, CriticalUpdates, UpdateRollups, Updates]
+        description: >-
+          Windows Update categories the update path searches and installs; the definition updates are installed by a
+          task of their own whose failure never fails the node.
       dependencies_windows_reboot:
         type: bool
         default: false

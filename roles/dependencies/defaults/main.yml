@@ -18,7 +18,6 @@ dependencies_windows_categories:
   - CriticalUpdates
   - UpdateRollups
   - Updates
-  - DefinitionUpdates
 dependencies_windows_reboot: false
 dependencies_windows_reboot_timeout: 1200
 dependencies_windows_update_timeout: 14400

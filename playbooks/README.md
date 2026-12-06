@@ -23,7 +23,7 @@ ansible-playbook -i inventory/home.yml site.yml --tags ntp --diff
 ansible-playbook -i inventory/home.yml site.yml --tags ntp --diff --limit pis
 ```
 
-Every run appends to `~/ansible.log` of the account that runs it.
+A run logs to the file `ANSIBLE_LOG_PATH` names on its command line, one file per run; a run that names none logs to the terminal alone.
 
 ## Inventory
 
@@ -59,8 +59,8 @@ A group the site does not have is declared with no hosts, so every play finds it
 | `motd` | `vms`, `pis`, `hypervisors` | Brands the login message with the profile named by `vendor` and installs the `sysinfo` command |
 | `system-proxy` | `system_proxy` | Writes the system-wide and package-manager proxy settings |
 | `proxies` | `proxies` | Installs HAProxy with the site's template named by `haproxy_cfg`, keepalived with the site's VRRP values, and squid where `squid_proxy` is set |
-| `update` | `vms`, `pis`, then `windows`, then `hypervisors`, then `controllers`, then `openwrt` | Upgrades packages one node at a time, updates compose containers where `container_compose_update` is set, reboots where allowed, waits for a rebooted host's boot-time guests to run again, reports what still waits, fails on any node it never reached, then upgrades the access points |
-| `maintenance` | the `update` groups and `controllers` | The maintenance window: a mail that it opens, the `update` plays with reboots allowed, the certificate renewal on the controller, a mail that it is done with the log attached, and the controller's own reboot last; a failing node mails the log, a Windows node is then passed over and the run goes on, any other node stops the run |
+| `update` | `vms`, `pis`, then `windows`, then `hypervisors`, then `controllers`, then `openwrt` | Upgrades packages one node at a time, updates compose containers where `container_compose_update` is set, reboots where allowed, waits for a rebooted host's boot-time guests to run again, reports what still waits, what failed and what it never reached, then upgrades the access points |
+| `maintenance` | the `update` groups, `controllers` and `certificates` | The maintenance window: a mail that it opens, the `update` plays with reboots allowed, the certificate renewal on the controller and the push to every target, a mail that it is done with the log attached, and the controller's own reboot last; a failing node mails the log, a Windows node or a node never reached is then passed over and the run goes on, any other node stops the run |
 | `pam-ciba` | `pam_ciba` | Gates SSH logins on push approval, after the `update` plays have placed every node's repositories and packages |
 | `certificates` | `controllers`, then `certificates` | Issues or adopts the controller's certificates by DNS-01, then pushes them to every target |
 | `opnsense` | `firewalls` | Applies the pending OPNsense updates through the firmware API, installs the baseline packages and the repositories in `opnsense_repos`, issues the web GUI certificate through the ACME client, reboots where allowed, places root's key and the web GUI sign-in through the OpenID Provider |
@@ -80,7 +80,7 @@ A node that carries `galera_node: true` is upgraded only while it reads `Synced`
 
 A node that carries `dependencies_install_packages: false` is upgraded and never given a package it does not have; one that carries `dependencies_upgrade: false` only reports what is upgradable. A node that carries `update_extra_repos` and `update_extra_packages` passes those lists to the role as its whole repository and extra-package lists, in place of the ones the role's vars file holds.
 
-A Windows node's install runs for at most `dependencies_windows_update_timeout` seconds, 14400 by default, because the update module has no limit of its own and WinRM ends a shell at eight hours; a node that fails is mailed and the run goes on to the next node. A Proxmox host that rebooted is not done until every guest it starts on boot reports running again. The last play of an update run lists the nodes that rebooted, still wait, or failed, and fails the run, with the window's mail, on any node it never reached.
+A Windows node's install runs for at most `dependencies_windows_update_timeout` seconds, 14400 by default, because the update module has no limit of its own and WinRM ends a shell at eight hours; the definition updates are installed by a task of their own whose failure never fails the node; a node that fails is mailed and the run goes on to the next node. A Proxmox host that rebooted is not done until every guest it starts on boot reports running again. A Galera node is given `galera_sync_retries` seconds, 600 by default, to read `Synced` again. The summary play lists the nodes that rebooted, still wait, failed, or were never reached, and the closing mail names the failed and the unreached.
 
 An OPNsense firewall applies every pending update as one job and reboots only when the run allows it:
 
@@ -93,10 +93,10 @@ An access point upgrades only when `owut check` reports it safe; the run waits f
 ## The maintenance window
 
 ```sh
-ansible-playbook -i inventory/home.yml site.yml --tags maintenance -e reboots_allowed=true
+ANSIBLE_LOG_PATH=~/ansible-$(date +%F).log ansible-playbook -i inventory/home.yml site.yml --tags maintenance -e reboots_allowed=true
 ```
 
-The mails go through the relay named in the inventory by `maintenance_mail_host`, `maintenance_mail_port`, `maintenance_mail_username`, `maintenance_mail_password`, `maintenance_mail_from` and `maintenance_mail_to`; `maintenance_name` is the name in their subject. `reboots_allowed` is what lets a node reboot, so the window carries it on its command line and a run without it reboots nothing. The controller is never rebooted inside the run: it is upgraded after every other node, and when it asks for a reboot the closing play schedules one a minute after the mail.
+The mails attach the file `ANSIBLE_LOG_PATH` names, so the window's command line names one. The mails go through the relay named in the inventory by `maintenance_mail_host`, `maintenance_mail_port`, `maintenance_mail_username`, `maintenance_mail_password`, `maintenance_mail_from` and `maintenance_mail_to`; `maintenance_name` is the name in their subject. `reboots_allowed` is what lets a node reboot, so the window carries it on its command line and a run without it reboots nothing. The controller is never rebooted inside the run: it is upgraded after every other node, and when it asks for a reboot the closing play schedules one a minute after the mail.
 
 ## Certificates
 
