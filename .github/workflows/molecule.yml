@@ -43,6 +43,7 @@ jobs:
           - graylog
           - guacamole
           - haproxy
+          - hostname
           - mariadb
           - mattermost
           - mrtg
