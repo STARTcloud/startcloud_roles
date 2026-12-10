@@ -23,8 +23,6 @@
       hostname: startcloud-hostname-test
       domain: example.com
   tasks:
-    # Three runs in a row, keeping a copy of /etc/hosts after each one for
-    # verify.yml to compare. Molecule's idempotence step runs all three again.
     - name: "Including the hostname role, run 1"
       ansible.builtin.include_role:
         name: hostname

@@ -4,7 +4,6 @@
   become: true
   gather_facts: false
   vars:
-    # Debian writes /etc/hosts with tabs; the fixture keeps them.
     tab: "\t"
   tasks:
     - name: "Dropping docker's bind mount over /etc/hosts"
@@ -16,10 +15,6 @@
         - "'not mounted' not in hostname_test_umount.stderr"
 
     - name: "Seeding /etc/hosts with the machine's names and service aliases on the loopback lines"
-      # The machine's FQDN on the localhost line, an old name on 127.0.1.1, a
-      # duplicate localhost line left by earlier runs, service aliases on lines
-      # of their own, on the localhost line and inside the networking role's
-      # managed block.
       ansible.builtin.copy:
         dest: /etc/hosts
         mode: "0644"

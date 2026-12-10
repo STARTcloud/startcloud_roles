@@ -21,11 +21,6 @@ platforms:
     pre_build_image: true
     groups:
       - container_guard
-  # Same image, but prepare.yml drops docker's bind mount over /etc/hosts and
-  # seeds loopback lines with service aliases, and converge.yml runs the role
-  # with ansible_module_running_in_container forced to false (play and task
-  # vars outrank the fact current_container_facts returns), so the /etc/hosts
-  # rewrite runs the way it does on a VM.
   - name: startcloud-hostname-debian12-etc-hosts
     image: geerlingguy/docker-debian12-ansible:latest
     command: sleep infinity

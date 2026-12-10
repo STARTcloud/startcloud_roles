@@ -3,8 +3,6 @@
   when: run_tasks
   block:
     - name: "Recording the machine's names before renaming it"
-      # ansible.builtin.hostname refreshes these facts, and the old names have
-      # to come off the loopback lines in /etc/hosts as well.
       when: not ansible_os_family == 'Windows'
       ansible.builtin.set_fact:
         hostname_previous_names:
@@ -51,13 +49,10 @@
           register: hostname_etc_hosts
 
         - name: "Setting /etc/hosts"
-          # The machine's own names must never ride the loopback lines: getaddrinfo
-          # canonicalizes the machine's own name to localhost/127.0.0.1, which breaks
-          # daemons that resolve their own identity (Domino One Touch Setup among them).
-          # The real-IP mapping comes from the networking role's managed /etc/hosts block.
-          # The template removes those names and collapses the localhost names into one
-          # 127.0.0.1 line, and leaves every other name in place, so a re-run neither
-          # erases service aliases other roles wrote nor adds duplicate lines.
+          # The FQDN must never ride the loopback lines: getaddrinfo canonicalizes the
+          # machine's own name to localhost/127.0.0.1, which breaks daemons that resolve
+          # their own identity (Domino One Touch Setup among them). The real-IP mapping
+          # comes from the networking role's managed /etc/hosts block.
           when: not (ansible_module_running_in_container | default(false))
           ansible.builtin.template:
             src: etc_hosts.j2

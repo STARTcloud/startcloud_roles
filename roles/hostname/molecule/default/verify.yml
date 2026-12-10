@@ -64,10 +64,6 @@
   gather_facts: false
   vars:
     tab: "\t"
-    # prepare.yml's file after the rewrite: the machine's names are off the
-    # loopback lines, localhost is listed once per address, and every service
-    # alias is still there. The vagrant.postgres line and the networking block
-    # had nothing to remove, so they are byte for byte as seeded.
     expected_etc_hosts: |
       127.0.0.1   localhost
       127.0.1.1   localhost
