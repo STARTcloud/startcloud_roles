@@ -1,6 +1,6 @@
 ---
 - name: Converge
-  hosts: all
+  hosts: container_guard
   become: true
   vars:
     run_tasks: true
@@ -12,3 +12,52 @@
     - name: "Include the hostname role"
       ansible.builtin.include_role:
         name: hostname
+
+- name: Converge with the /etc/hosts rewrite
+  hosts: etc_hosts
+  become: true
+  vars:
+    run_tasks: true
+    show_help: true
+    settings:
+      hostname: startcloud-hostname-test
+      domain: example.com
+  tasks:
+    - name: "Including the hostname role, run 1"
+      ansible.builtin.include_role:
+        name: hostname
+      vars:
+        ansible_module_running_in_container: false
+
+    - name: "Keeping a copy of /etc/hosts after run 1"
+      ansible.builtin.copy:
+        src: /etc/hosts
+        dest: /root/hosts.run1
+        remote_src: true
+        mode: "0644"
+
+    - name: "Including the hostname role, run 2"
+      ansible.builtin.include_role:
+        name: hostname
+      vars:
+        ansible_module_running_in_container: false
+
+    - name: "Keeping a copy of /etc/hosts after run 2"
+      ansible.builtin.copy:
+        src: /etc/hosts
+        dest: /root/hosts.run2
+        remote_src: true
+        mode: "0644"
+
+    - name: "Including the hostname role, run 3"
+      ansible.builtin.include_role:
+        name: hostname
+      vars:
+        ansible_module_running_in_container: false
+
+    - name: "Keeping a copy of /etc/hosts after run 3"
+      ansible.builtin.copy:
+        src: /etc/hosts
+        dest: /root/hosts.run3
+        remote_src: true
+        mode: "0644"

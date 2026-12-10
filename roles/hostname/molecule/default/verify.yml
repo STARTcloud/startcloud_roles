@@ -1,6 +1,6 @@
 ---
 - name: Verify
-  hosts: all
+  hosts: container_guard
   become: true
   gather_facts: true
   vars:
@@ -57,3 +57,72 @@
         fail_msg: >-
           /etc/hosts contains '{{ expected_fqdn }}'; the role's container guard
           should have skipped the /etc/hosts rewrite
+
+- name: Verify the /etc/hosts rewrite
+  hosts: etc_hosts
+  become: true
+  gather_facts: false
+  vars:
+    tab: "\t"
+    expected_etc_hosts: |
+      127.0.0.1   localhost
+      127.0.1.1   localhost
+      127.0.0.1{{ tab }}vagrant.postgres postgres
+      127.0.0.1   vagrant.authserver
+
+      # The following lines are desirable for IPv6 capable hosts
+      ::1     localhost ip6-localhost ip6-loopback
+      ff02::1 ip6-allnodes
+      ff02::2 ip6-allrouters
+      # BEGIN SHI ANSIBLE MANAGED HOST ENTRIES
+      127.0.0.1 vagrant.asterisk
+      # END SHI ANSIBLE MANAGED HOST ENTRIES
+  tasks:
+    - name: "Reading /etc/hosts as each run left it"
+      ansible.builtin.slurp:
+        src: "/root/hosts.run{{ item }}"
+      register: hostname_test_runs
+      loop: [1, 2, 3]
+
+    - name: "Asserting every run left the same, expected /etc/hosts"
+      ansible.builtin.assert:
+        that:
+          - (item.content | b64decode) == expected_etc_hosts
+        fail_msg: >-
+          /etc/hosts after run {{ item.item }} is
+          {{ item.content | b64decode | to_json }},
+          expected {{ expected_etc_hosts | to_json }}
+      loop: "{{ hostname_test_runs.results }}"
+      loop_control:
+        label: "run {{ item.item }}"
+
+    - name: "Resolving the service aliases"
+      ansible.builtin.command: "getent hosts {{ item }}"
+      register: hostname_test_getent
+      changed_when: false
+      loop:
+        - vagrant.postgres
+        - postgres
+        - vagrant.authserver
+        - vagrant.asterisk
+
+    - name: "Asserting each alias still resolves to 127.0.0.1"
+      ansible.builtin.assert:
+        that:
+          - item.stdout.split() | first == '127.0.0.1'
+        fail_msg: "{{ item.item }} resolves to '{{ item.stdout }}'"
+      loop: "{{ hostname_test_getent.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: "Resolving the machine's own name"
+      ansible.builtin.command: getent hosts startcloud-hostname-test.example.com
+      register: hostname_test_own_name
+      changed_when: false
+      failed_when: false
+
+    - name: "Asserting the machine's own name is not on a loopback address"
+      ansible.builtin.assert:
+        that:
+          - not (hostname_test_own_name.stdout.startswith('127.'))
+        fail_msg: "startcloud-hostname-test.example.com resolves to '{{ hostname_test_own_name.stdout }}'"

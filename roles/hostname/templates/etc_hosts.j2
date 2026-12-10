@@ -1,0 +1,34 @@
+{% set hostname_own_names = ([settings.hostname ~ '.' ~ settings.domain, settings.hostname]
+     + (hostname_previous_names | default([]))) | select | map('lower') | list %}
+{% set hostname_drop_names = hostname_own_names
+     + ['localhost', 'localhost.localdomain', 'localhost4', 'localhost4.localdomain4'] %}
+{% set ns = namespace(lo_done=false, lo1_done=false, keep=[]) %}
+{% for line in (hostname_etc_hosts.content | b64decode).splitlines() %}
+{%   set fields = line.split('#', 1)[0].split() %}
+{%   if fields and fields[0] == '127.0.1.1' %}
+{%     if not ns.lo1_done %}
+127.0.1.1   localhost
+{%       set ns.lo1_done = true %}
+{%     endif %}
+{%   elif fields and fields[0] == '127.0.0.1' %}
+{%     set ns.keep = [] %}
+{%     for name in fields[1:] %}
+{%       if name | lower not in hostname_drop_names %}
+{%         set ns.keep = ns.keep + [name] %}
+{%       endif %}
+{%     endfor %}
+{%     if ns.keep | length == fields[1:] | length %}
+{{ line }}
+{%     else %}
+{%       if not ns.lo_done %}
+127.0.0.1   localhost
+{%         set ns.lo_done = true %}
+{%       endif %}
+{%       if ns.keep %}
+127.0.0.1   {{ ns.keep | join(' ') }}
+{%       endif %}
+{%     endif %}
+{%   else %}
+{{ line }}
+{%   endif %}
+{% endfor %}
