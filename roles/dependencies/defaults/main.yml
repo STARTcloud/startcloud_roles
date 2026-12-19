@@ -22,6 +22,7 @@ dependencies_windows_reboot: false
 dependencies_windows_reboot_timeout: 1200
 dependencies_windows_update_timeout: 14400
 dependencies_mirror: ""
+dependencies_mirror_backports: false
 dependencies_mirror_components: main contrib non-free non-free-firmware
 dependencies_mirror_keyring: /usr/share/keyrings/debian-archive-keyring.gpg
 dependencies_mirror_sources: /etc/apt/sources.list.d/debian.sources

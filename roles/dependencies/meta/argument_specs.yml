@@ -87,6 +87,10 @@ argument_specs:
           Debian mirror root; when set, the node's Debian, updates and security sources are written as
           deb822 stanzas pointing at its debian/ and debian-security/ trees and /etc/apt/sources.list is
           removed. Empty leaves the node's sources untouched.
+      dependencies_mirror_backports:
+        type: bool
+        default: false
+        description: Adds the release's backports suite to the mirror's Debian stanza, for a node that holds packages from backports.
       dependencies_mirror_components:
         type: str
         default: main contrib non-free non-free-firmware

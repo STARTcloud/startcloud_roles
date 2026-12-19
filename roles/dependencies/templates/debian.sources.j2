@@ -1,6 +1,6 @@
 Types: deb
 URIs: {{ dependencies_mirror }}/debian/
-Suites: {{ ansible_distribution_release }} {{ ansible_distribution_release }}-updates
+Suites: {{ ansible_distribution_release }} {{ ansible_distribution_release }}-updates{{ (' ' ~ ansible_distribution_release ~ '-backports') if dependencies_mirror_backports | bool else '' }}
 Components: {{ dependencies_mirror_components }}
 Architectures: {{ deb_architecture.stdout }}
 Signed-By: {{ dependencies_mirror_keyring }}

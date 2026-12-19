@@ -106,11 +106,11 @@ cylance_linux_config: >-
   {{ {'InstallToken': cylance_install_token, 'SelfProtectionLevel': 2, 'LogLevel': 2, 'UiMode': 2}
      | combine({'VenueZone': cylance_linux_zone} if cylance_linux_zone | length > 0 else {}) }}
 cylance_linux_install_ui: false
-cylance_linux_package_name: "{{ 'cylance-protect' if ansible_os_family == 'Debian' else 'CylancePROTECT' }}"
+cylance_linux_package_name: "{{ 'cylance-protect' if ansible_os_family | default('') == 'Debian' else 'CylancePROTECT' }}"
 cylance_linux_package_patterns: >-
   {{ (['cylance-protect-open-driver_*.deb', 'cylance-protect-driver_*.deb', 'cylance-protect.*.deb']
       + (['cylance-protect-ui.*.deb'] if cylance_linux_install_ui | bool else []))
-     if ansible_os_family == 'Debian' else
+     if ansible_os_family | default('') == 'Debian' else
      (['CylancePROTECTOpenDriver-*.rpm', 'CylancePROTECTDriver-*.rpm', 'CylancePROTECT.*.rpm']
       + (['CylancePROTECTUI.*.rpm'] if cylance_linux_install_ui | bool else [])) }}
 
