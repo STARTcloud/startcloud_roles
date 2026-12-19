@@ -42,12 +42,9 @@
         - not cylance_protect_installed.stat.exists
 
     - name: "Creating the Cylance staging directory"
-      ansible.windows.win_file:
-        path: "{{ cylance_windows_staging }}"
-        state: directory
-      register: cylance_staging_result
-      until: cylance_staging_result is not failed
-      retries: 3
+      ansible.windows.win_shell: New-Item -Path "{{ cylance_windows_staging }}" -ItemType Directory -Force | Out-Null
+      args:
+        creates: "{{ cylance_windows_staging }}"
 
     - name: "Downloading the CylancePROTECT installer"
       vars:
@@ -119,12 +116,9 @@
         - not cylance_optics_installed.stat.exists
 
     - name: "Cleaning up the Cylance staging directory"
-      ansible.windows.win_file:
-        path: "{{ cylance_windows_staging }}"
-        state: absent
-      register: cylance_cleanup_result
-      until: cylance_cleanup_result is not failed
-      retries: 3
+      ansible.windows.win_shell: Remove-Item -LiteralPath "{{ cylance_windows_staging }}" -Recurse -Force
+      args:
+        removes: "{{ cylance_windows_staging }}"
 
     - name: "Reporting the Cylance state"
       ansible.builtin.debug:

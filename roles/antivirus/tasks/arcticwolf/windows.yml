@@ -15,12 +15,9 @@
       register: arcticwolf_sysmon_installed
 
     - name: "Creating the Arctic Wolf staging directory"
-      ansible.windows.win_file:
-        path: "{{ arcticwolf_windows_staging }}"
-        state: directory
-      register: arcticwolf_staging_result
-      until: arcticwolf_staging_result is not failed
-      retries: 3
+      ansible.windows.win_shell: New-Item -Path "{{ arcticwolf_windows_staging }}" -ItemType Directory -Force | Out-Null
+      args:
+        creates: "{{ arcticwolf_windows_staging }}"
 
     - name: "Downloading the Arctic Wolf Agent installer and its customer file"
       vars:
@@ -112,12 +109,9 @@
         - not arcticwolf_sysmon_installed.stat.exists
 
     - name: "Cleaning up the Arctic Wolf staging directory"
-      ansible.windows.win_file:
-        path: "{{ arcticwolf_windows_staging }}"
-        state: absent
-      register: arcticwolf_cleanup_result
-      until: arcticwolf_cleanup_result is not failed
-      retries: 3
+      ansible.windows.win_shell: Remove-Item -LiteralPath "{{ arcticwolf_windows_staging }}" -Recurse -Force
+      args:
+        removes: "{{ arcticwolf_windows_staging }}"
 
     - name: "Reporting the Arctic Wolf Agent state"
       ansible.builtin.debug:
