@@ -49,7 +49,6 @@ arcticwolf_sysmon_assistant_version: "1.0.6"
 arcticwolf_sysmon_assistant_installer: "sysmon-assistant-{{ arcticwolf_sysmon_assistant_version }}.msi"
 arcticwolf_sysmon_assistant_path: 'C:\Program Files\Arctic Wolf Networks\Sysmon Assistant\Sysmon64.exe'
 arcticwolf_sysmon_binary: Sysmon64.exe
-arcticwolf_sysmon_binary_path: 'C:\Windows\System32\Sysmon64.exe'
 arcticwolf_sysmon_retries: 5
 arcticwolf_sysmon_delay: 60
 

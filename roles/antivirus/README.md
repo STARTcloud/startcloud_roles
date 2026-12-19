@@ -73,10 +73,10 @@ customer file is never edited.
 
     arcticwolf_install_sysmon: true
     arcticwolf_sysmon_assistant_version: "1.0.6"
-    arcticwolf_sysmon_binary_path: 'C:\Windows\System32\Sysmon64.exe'
+    arcticwolf_sysmon_binary: Sysmon64.exe
 
-The Sysmon Assistant on Windows. Its installer looks for `Sysmon64.exe` in its working
-directory or in `System32`, so the binary is placed in `System32` first. The install is
+The Sysmon Assistant on Windows. Its installer looks for `Sysmon64.exe` beside itself or in
+its working directory, so the binary is downloaded into the staging folder first. The install is
 retried (`arcticwolf_sysmon_retries`, `arcticwolf_sysmon_delay`) because Windows Installer
 refuses it while the Agent installs its own modules.
 

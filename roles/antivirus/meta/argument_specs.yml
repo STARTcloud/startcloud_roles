@@ -114,11 +114,7 @@ argument_specs:
       arcticwolf_sysmon_binary:
         type: str
         default: Sysmon64.exe
-        description: File name of the Sysmon binary the Sysmon Assistant installer looks for.
-      arcticwolf_sysmon_binary_path:
-        type: str
-        default: 'C:\Windows\System32\Sysmon64.exe'
-        description: Where the Sysmon binary is placed; the Sysmon Assistant installer reads it from its working directory or from this path.
+        description: File name of the Sysmon binary; it is downloaded into arcticwolf_windows_staging, because the Sysmon Assistant installer reads it from beside itself or from its working directory.
       arcticwolf_sysmon_retries:
         type: int
         default: 5
