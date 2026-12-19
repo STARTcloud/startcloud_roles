@@ -3,7 +3,7 @@
   when: run_tasks
   block:
     - name: "Including OS-Specific variables"
-      ansible.builtin.include_vars: "{{ ansible_os_family | lower }}.yml"
+      ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
       when: ansible_os_family == 'Debian' or ansible_os_family == 'RedHat'
 
     - name: "Including setup vars"
