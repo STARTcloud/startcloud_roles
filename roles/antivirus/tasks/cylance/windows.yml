@@ -1,0 +1,130 @@
+---
+- name: "Installing CylancePROTECT and CylanceOPTICS on Windows"
+  when: install_cylance | default(false) | bool
+  block:
+    - name: "Checking for an installed CylancePROTECT"
+      ansible.windows.win_stat:
+        path: "{{ cylance_windows_protect_path }}"
+        get_checksum: false
+      register: cylance_protect_installed
+
+    - name: "Checking for an installed CylanceOPTICS"
+      ansible.windows.win_stat:
+        path: "{{ cylance_windows_optics_path }}"
+        get_checksum: false
+      register: cylance_optics_installed
+
+    - name: "Asserting the Cylance installation token is set"
+      ansible.builtin.assert:
+        that: cylance_install_token | length > 0
+        fail_msg: "cylance_install_token is empty; it comes from Settings > Application in the Cylance console"
+      when: not cylance_protect_installed.stat.exists
+
+    - name: "Recording whether this Windows build takes the legacy installers"
+      ansible.builtin.set_fact:
+        cylance_windows_legacy: "{{ (ansible_distribution_version.split('.')[2] | int) <= (cylance_windows_legacy_max_build | int) }}"
+
+    - name: "Recording the installers of this Windows build"
+      ansible.builtin.set_fact:
+        cylance_windows_protect_release: "{{ cylance_protect_legacy_version if cylance_windows_legacy | bool else cylance_protect_version }}"
+        cylance_windows_protect_file: "{{ cylance_protect_legacy_installer if cylance_windows_legacy | bool else cylance_protect_installer }}"
+        cylance_windows_optics_release: "{{ cylance_optics_legacy_version if cylance_windows_legacy | bool else cylance_optics_version }}"
+        cylance_windows_optics_file: "{{ cylance_optics_legacy_installer if cylance_windows_legacy | bool else cylance_optics_installer }}"
+
+    - name: "Setting the proxy the Cylance agent reads"
+      ansible.windows.win_regedit:
+        path: HKLM:\SOFTWARE\Cylance\Desktop
+        name: ProxyServer
+        data: "{{ cylance_proxy_url }}"
+        type: string
+      when:
+        - cylance_proxy_url | length > 0
+        - not cylance_protect_installed.stat.exists
+
+    - name: "Creating the Cylance staging directory"
+      ansible.windows.win_file:
+        path: "{{ cylance_windows_staging }}"
+        state: directory
+
+    - name: "Downloading the CylancePROTECT installer"
+      vars:
+        installer_file:
+          app: "{{ cylance_protect_product }}"
+          version: "{{ cylance_windows_protect_release }}"
+          variant: "{{ cylance_variant }}"
+          name: "{{ cylance_windows_protect_file }}"
+      ansible.windows.win_get_url:
+        url: "{{ installer_url }}"
+        dest: "{{ cylance_windows_staging }}\\{{ cylance_windows_protect_file }}"
+        url_username: "{{ installer_url_user | default(omit, true) }}"
+        url_password: "{{ installer_url_pass | default(omit, true) }}"
+        force_basic_auth: "{{ antivirus_installer_basic | bool }}"
+        headers: "{{ antivirus_installer_headers }}"
+        proxy_url: "{{ cylance_proxy_url | default(omit, true) }}"
+      register: cylance_protect_download
+      until: cylance_protect_download is not failed
+      retries: 3
+      when: not cylance_protect_installed.stat.exists
+
+    - name: "Installing CylancePROTECT"
+      ansible.windows.win_package:
+        path: "{{ cylance_windows_staging }}\\{{ cylance_windows_protect_file }}"
+        arguments: "PIDKEY={{ cylance_install_token }}"
+        creates_path: "{{ cylance_windows_protect_path }}"
+        state: present
+      register: cylance_protect_install
+      until: cylance_protect_install is not failed
+      retries: "{{ cylance_install_retries }}"
+      delay: "{{ cylance_install_delay }}"
+      no_log: true
+      when: not cylance_protect_installed.stat.exists
+
+    - name: "Downloading the CylanceOPTICS installer"
+      vars:
+        installer_file:
+          app: "{{ cylance_optics_product }}"
+          version: "{{ cylance_windows_optics_release }}"
+          variant: "{{ cylance_variant }}"
+          name: "{{ cylance_windows_optics_file }}"
+      ansible.windows.win_get_url:
+        url: "{{ installer_url }}"
+        dest: "{{ cylance_windows_staging }}\\{{ cylance_windows_optics_file }}"
+        url_username: "{{ installer_url_user | default(omit, true) }}"
+        url_password: "{{ installer_url_pass | default(omit, true) }}"
+        force_basic_auth: "{{ antivirus_installer_basic | bool }}"
+        headers: "{{ antivirus_installer_headers }}"
+        proxy_url: "{{ cylance_proxy_url | default(omit, true) }}"
+      register: cylance_optics_download
+      until: cylance_optics_download is not failed
+      retries: 3
+      when:
+        - cylance_install_optics | bool
+        - not cylance_optics_installed.stat.exists
+
+    - name: "Installing CylanceOPTICS"
+      ansible.windows.win_package:
+        path: "{{ cylance_windows_staging }}\\{{ cylance_windows_optics_file }}"
+        arguments: "{{ 'HYBRID=True' if cylance_proxy_url | length > 0 else omit }}"
+        creates_path: "{{ cylance_windows_optics_path }}"
+        state: present
+      register: cylance_optics_install
+      until: cylance_optics_install is not failed
+      retries: "{{ cylance_install_retries }}"
+      delay: "{{ cylance_install_delay }}"
+      when:
+        - cylance_install_optics | bool
+        - not cylance_optics_installed.stat.exists
+
+    - name: "Cleaning up the Cylance staging directory"
+      ansible.windows.win_file:
+        path: "{{ cylance_windows_staging }}"
+        state: absent
+
+    - name: "Reporting the Cylance state"
+      ansible.builtin.debug:
+        msg:
+          legacy_installers: "{{ cylance_windows_legacy }}"
+          protect_already_installed: "{{ cylance_protect_installed.stat.exists }}"
+          protect_installed_now: "{{ cylance_protect_install is changed }}"
+          optics_already_installed: "{{ cylance_optics_installed.stat.exists }}"
+          optics_installed_now: "{{ cylance_optics_install is changed }}"

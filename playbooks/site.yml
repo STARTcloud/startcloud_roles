@@ -85,6 +85,29 @@
     - role: startcloud.startcloud_roles.haproxy
     - role: startcloud.startcloud_roles.keepalived
 
+- name: Install the antivirus agents and the scan tools on every Linux node that takes them
+  hosts: antivirus:!windows
+  serial: 1
+  any_errors_fatal: true
+  become: true
+  gather_facts: true
+  tags: [antivirus]
+  roles:
+    - role: startcloud.startcloud_roles.setup
+      run_tasks: false
+    - role: startcloud.startcloud_roles.antivirus
+
+- name: Install the antivirus agents on every Windows node that takes them
+  hosts: antivirus:&windows
+  serial: 1
+  ignore_unreachable: true
+  gather_facts: true
+  tags: [antivirus]
+  roles:
+    - role: startcloud.startcloud_roles.setup
+      run_tasks: false
+    - role: startcloud.startcloud_roles.antivirus
+
 - name: Open the maintenance window
   hosts: controllers
   run_once: true

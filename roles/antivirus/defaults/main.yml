@@ -23,3 +23,135 @@ clamav_freshclam_daemon_state: started
 clamav_freshclam_daemon_enabled: true
 
 antivirus_hide_tray: true
+
+use_proxy: false
+antivirus_installer_bearer: "{{ (secrets | default({})).get('installer_url_bearer', '') }}"
+antivirus_installer_headers: "{{ {'Authorization': 'Bearer ' ~ antivirus_installer_bearer} if antivirus_installer_bearer | length > 0 else {} }}"
+antivirus_installer_basic: "{{ antivirus_installer_bearer | length == 0 and installer_url_user | default('') | length > 0 }}"
+arcticwolf_download_environment: >-
+  {{ {'http_proxy': 'http://' ~ proxy_server ~ ':' ~ proxy_port, 'https_proxy': 'http://' ~ proxy_server ~ ':' ~ proxy_port}
+     if use_proxy | bool else {} }}
+arcticwolf_windows_proxy_url: "{{ ('http://' ~ proxy_server ~ ':' ~ proxy_port) if use_proxy | bool else '' }}"
+
+arcticwolf_product: arcticwolf-agent
+arcticwolf_variant: release
+arcticwolf_customer_file: customer.json
+
+arcticwolf_agent_version: "2026-01_47"
+arcticwolf_windows_installer: "arcticwolfagent-{{ arcticwolf_agent_version }}.msi"
+arcticwolf_windows_staging: 'C:\Windows\Temp\arcticwolf'
+arcticwolf_windows_agent_path: 'C:\Program Files (x86)\Arctic Wolf Networks\Agent\scout-client.exe'
+arcticwolf_windows_service: ArcticWolfAgentMgr
+
+arcticwolf_install_sysmon: true
+arcticwolf_sysmon_product: arcticwolf-sysmon-assistant
+arcticwolf_sysmon_assistant_version: "1.0.6"
+arcticwolf_sysmon_assistant_installer: "sysmon-assistant-{{ arcticwolf_sysmon_assistant_version }}.msi"
+arcticwolf_sysmon_assistant_path: 'C:\Program Files\Arctic Wolf Networks\Sysmon Assistant\Sysmon64.exe'
+arcticwolf_sysmon_binary: Sysmon64.exe
+arcticwolf_sysmon_binary_path: 'C:\Windows\System32\Sysmon64.exe'
+arcticwolf_sysmon_retries: 5
+arcticwolf_sysmon_delay: 60
+
+arcticwolf_linux_version: "2026-04_96"
+arcticwolf_linux_archive: ""
+arcticwolf_linux_file:
+  app: "{{ arcticwolf_product }}"
+  version: "{{ arcticwolf_linux_version }}"
+  variant: "{{ arcticwolf_variant }}"
+  name: "{{ arcticwolf_linux_archive }}"
+arcticwolf_linux_staging: /tmp/arcticwolf
+arcticwolf_linux_agent_path: /var/arcticwolfnetworks/agent
+arcticwolf_customer_json_path: /tmp/customer.json
+arcticwolf_disable_agent_desktop: true
+arcticwolf_linux_install_environment: >-
+  {{ {'DEBIAN_FRONTEND': 'noninteractive', 'AWN_CUSTOMER_JSON': arcticwolf_customer_json_path}
+     | combine({'DISABLE_AGENT_DESKTOP': 'true'} if arcticwolf_disable_agent_desktop | bool else {}) }}
+
+cylance_download_environment: >-
+  {{ {'http_proxy': 'http://' ~ proxy_server ~ ':' ~ proxy_port, 'https_proxy': 'http://' ~ proxy_server ~ ':' ~ proxy_port}
+     if use_proxy | bool else {} }}
+cylance_proxy_url: "{{ ('http://' ~ proxy_server ~ ':' ~ proxy_port) if use_proxy | bool else '' }}"
+cylance_install_token: "{{ (secrets | default({})).get('cylance_install_token', '') }}"
+cylance_variant: release
+cylance_protect_product: cylance-protect
+cylance_optics_product: cylance-optics
+cylance_install_optics: true
+cylance_install_retries: 5
+cylance_install_delay: 60
+
+cylance_protect_version: "3.5.1000.7405"
+cylance_protect_installer: CylanceProtect_x64.msi
+cylance_optics_version: "3.5.7405.0"
+cylance_optics_installer: CylanceOptics_x64.msi
+cylance_windows_legacy_max_build: 14393
+cylance_protect_legacy_version: "3.3.1001.5"
+cylance_protect_legacy_installer: "CylanceProtect_{{ cylance_protect_legacy_version }}_x64.msi"
+cylance_optics_legacy_version: "3.3.3210"
+cylance_optics_legacy_installer: "CylanceOptics{{ cylance_optics_legacy_version }}_x64.msi"
+cylance_windows_staging: 'C:\Windows\Temp\cylance'
+cylance_windows_protect_path: 'C:\Program Files\Cylance\Desktop\CylanceSvc.exe'
+cylance_windows_optics_path: 'C:\Program Files\Cylance\Optics\CyOptics.exe'
+
+cylance_linux_version: ""
+cylance_linux_archive: ""
+cylance_linux_file:
+  app: "{{ cylance_protect_product }}"
+  version: "{{ cylance_linux_version }}"
+  variant: "{{ cylance_variant }}"
+  name: "{{ cylance_linux_archive }}"
+cylance_linux_staging: /tmp/cylance
+cylance_linux_config_dir: /opt/cylance
+cylance_linux_zone: ""
+cylance_linux_config: >-
+  {{ {'InstallToken': cylance_install_token, 'SelfProtectionLevel': 2, 'LogLevel': 2, 'UiMode': 2}
+     | combine({'VenueZone': cylance_linux_zone} if cylance_linux_zone | length > 0 else {}) }}
+cylance_linux_install_ui: false
+cylance_linux_package_name: "{{ 'cylance-protect' if ansible_os_family == 'Debian' else 'CylancePROTECT' }}"
+cylance_linux_package_patterns: >-
+  {{ (['cylance-protect-open-driver_*.deb', 'cylance-protect-driver_*.deb', 'cylance-protect.*.deb']
+      + (['cylance-protect-ui.*.deb'] if cylance_linux_install_ui | bool else []))
+     if ansible_os_family == 'Debian' else
+     (['CylancePROTECTOpenDriver-*.rpm', 'CylancePROTECTDriver-*.rpm', 'CylancePROTECT.*.rpm']
+      + (['CylancePROTECTUI.*.rpm'] if cylance_linux_install_ui | bool else [])) }}
+
+scantools_download_environment: >-
+  {{ {'http_proxy': 'http://' ~ proxy_server ~ ':' ~ proxy_port, 'https_proxy': 'http://' ~ proxy_server ~ ':' ~ proxy_port}
+     if use_proxy | bool else {} }}
+scantools_update_environment: >-
+  {{ {'HTTP_PROXY': 'http://' ~ proxy_server ~ ':' ~ proxy_port, 'HTTPS_PROXY': 'http://' ~ proxy_server ~ ':' ~ proxy_port}
+     if use_proxy | bool else {} }}
+
+scantools_packages:
+  - chkrootkit
+  - rkhunter
+  - yara
+  - unhide
+  - lynis
+  - curl
+  - unzip
+
+scantools_install_loki: true
+scantools_loki_version: "2.13.1"
+scantools_loki_url: "https://github.com/Neo23x0/Loki-RS/releases/download/v{{ scantools_loki_version }}/loki-linux-x86_64-v{{ scantools_loki_version }}.tar.gz"
+scantools_loki_dir: /opt/loki
+scantools_loki_min_glibc: "2.39"
+scantools_loki_update: true
+
+scantools_install_yara_rules: true
+scantools_yara_rules_release: "20261206"
+scantools_yara_rules_url: "https://github.com/YARAHQ/yara-forge/releases/download/{{ scantools_yara_rules_release }}/yara-forge-rules-core.zip"
+scantools_yara_dir: /opt/yara
+scantools_yara_rules_file: "{{ scantools_yara_dir }}/packages/core/yara-rules-core.yar"
+
+scantools_install_thor: true
+scantools_thor_product: thor-lite
+scantools_thor_variant: release
+scantools_thor_version: "10.7.34"
+scantools_thor_archive: "thor-lite-linux_{{ scantools_thor_version }}.zip"
+scantools_thor_licence: ""
+scantools_thor_dir: /opt/thor
+scantools_thor_update: true
+
+scantools_install_script: true
+scantools_script_path: /usr/local/sbin/scan

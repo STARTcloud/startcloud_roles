@@ -1,0 +1,115 @@
+---
+- name: "Installing CylancePROTECT on Linux"
+  when: install_cylance | default(false) | bool
+  block:
+    - name: "Gathering installed package facts"
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: "Recording whether CylancePROTECT is installed"
+      ansible.builtin.set_fact:
+        cylance_linux_installed: "{{ cylance_linux_package_name in ansible_facts.packages }}"
+
+    - name: "Installing the CylancePROTECT packages"
+      when: not cylance_linux_installed | bool
+      block:
+        - name: "Asserting the Cylance archive and installation token are set"
+          ansible.builtin.assert:
+            that:
+              - cylance_linux_archive | length > 0
+              - cylance_install_token | length > 0
+            fail_msg: "cylance_linux_archive names the CylancePROTECT .tgz of this distribution and cylance_install_token is the token of the Cylance console; one of them is empty"
+
+        - name: "Creating the Cylance configuration directory"
+          ansible.builtin.file:
+            path: "{{ cylance_linux_config_dir }}"
+            state: directory
+            mode: "0755"
+
+        - name: "Writing the Cylance installation configuration"
+          ansible.builtin.copy:
+            content: |
+              {% for key, value in cylance_linux_config.items() %}
+              {{ key }}={{ value }}
+              {% endfor %}
+            dest: "{{ cylance_linux_config_dir }}/config_defaults.txt"
+            owner: root
+            group: root
+            mode: "0600"
+          no_log: true
+
+        - name: "Creating the Cylance staging directory"
+          ansible.builtin.file:
+            path: "{{ cylance_linux_staging }}"
+            state: directory
+            mode: "0700"
+
+        - name: "Downloading the CylancePROTECT archive"
+          vars:
+            installer_file: "{{ cylance_linux_file }}"
+          ansible.builtin.get_url:
+            url: "{{ installer_url }}"
+            dest: "{{ cylance_linux_staging }}/{{ cylance_linux_archive }}"
+            url_username: "{{ installer_url_user | default(omit, true) }}"
+            url_password: "{{ installer_url_pass | default(omit, true) }}"
+            force_basic_auth: "{{ antivirus_installer_basic | bool }}"
+            headers: "{{ antivirus_installer_headers }}"
+            mode: "0600"
+            timeout: 300
+          environment: "{{ cylance_download_environment }}"
+          register: cylance_linux_download
+          until: cylance_linux_download is not failed
+          retries: 3
+
+        - name: "Extracting the CylancePROTECT archive"
+          ansible.builtin.unarchive:
+            src: "{{ cylance_linux_staging }}/{{ cylance_linux_archive }}"
+            dest: "{{ cylance_linux_staging }}"
+            remote_src: true
+
+        - name: "Finding the CylancePROTECT packages in install order"
+          ansible.builtin.find:
+            paths: "{{ cylance_linux_staging }}"
+            patterns: "{{ item }}"
+            recurse: true
+          loop: "{{ cylance_linux_package_patterns }}"
+          register: cylance_linux_package_files
+
+        - name: "Asserting the archive holds every package"
+          ansible.builtin.assert:
+            that: item.matched == 1
+            fail_msg: "{{ cylance_linux_archive }} does not hold exactly one file matching {{ item.item }}"
+          loop: "{{ cylance_linux_package_files.results }}"
+          loop_control:
+            label: "{{ item.item }}"
+
+        - name: "Installing the CylancePROTECT packages on Debian"
+          ansible.builtin.apt:
+            deb: "{{ item.files[0].path }}"
+          loop: "{{ cylance_linux_package_files.results }}"
+          loop_control:
+            label: "{{ item.item }}"
+          register: cylance_linux_install_deb
+          when: ansible_os_family == 'Debian'
+
+        - name: "Installing the CylancePROTECT packages on RedHat"
+          ansible.builtin.dnf:
+            name: "{{ item.files[0].path }}"
+            state: present
+            disable_gpg_check: true
+          loop: "{{ cylance_linux_package_files.results }}"
+          loop_control:
+            label: "{{ item.item }}"
+          register: cylance_linux_install_rpm
+          when: ansible_os_family == 'RedHat'
+
+        - name: "Cleaning up the Cylance staging directory"
+          ansible.builtin.file:
+            path: "{{ cylance_linux_staging }}"
+            state: absent
+
+    - name: "Reporting the Cylance state"
+      ansible.builtin.debug:
+        msg:
+          already_installed: "{{ cylance_linux_installed }}"
+          installed_now: "{{ (cylance_linux_install_deb | default({})) is changed or (cylance_linux_install_rpm | default({})) is changed }}"

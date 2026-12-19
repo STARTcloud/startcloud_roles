@@ -2,7 +2,7 @@
 galaxy_info:
   role_name: antivirus
   author: Mark Gilbert
-  description: Antivirus installation and configuration supporting ClamAV and Sophos.
+  description: Antivirus installation and configuration supporting ClamAV, Sophos and the Arctic Wolf Agent.
   company: STARTcloud
   issue_tracker_url: https://github.com/STARTcloud/startcloud_roles/issues
   license: GPL-2.0-or-later
@@ -21,6 +21,9 @@ galaxy_info:
     - antivirus
     - clamav
     - sophos
+    - arcticwolf
+    - cylance
+    - malware
 dependencies: []
 collections:
   - startcloud.startcloud_roles

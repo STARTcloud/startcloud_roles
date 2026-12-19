@@ -1,0 +1,129 @@
+---
+- name: "Installing Arctic Wolf Agent on Windows"
+  when: install_arcticwolf | default(false) | bool
+  block:
+    - name: "Checking for an installed Arctic Wolf Agent"
+      ansible.windows.win_stat:
+        path: "{{ arcticwolf_windows_agent_path }}"
+        get_checksum: false
+      register: arcticwolf_agent_installed
+
+    - name: "Checking for an installed Sysmon Assistant"
+      ansible.windows.win_stat:
+        path: "{{ arcticwolf_sysmon_assistant_path }}"
+        get_checksum: false
+      register: arcticwolf_sysmon_installed
+
+    - name: "Checking for the Sysmon binary"
+      ansible.windows.win_stat:
+        path: "{{ arcticwolf_sysmon_binary_path }}"
+        get_checksum: false
+      register: arcticwolf_sysmon_binary_present
+
+    - name: "Creating the Arctic Wolf staging directory"
+      ansible.windows.win_file:
+        path: "{{ arcticwolf_windows_staging }}"
+        state: directory
+
+    - name: "Downloading the Arctic Wolf Agent installer and its customer file"
+      vars:
+        installer_file:
+          app: "{{ arcticwolf_product }}"
+          version: "{{ arcticwolf_agent_version }}"
+          variant: "{{ arcticwolf_variant }}"
+          name: "{{ item }}"
+      ansible.windows.win_get_url:
+        url: "{{ installer_url }}"
+        dest: "{{ arcticwolf_windows_staging }}\\{{ item }}"
+        url_username: "{{ installer_url_user | default(omit, true) }}"
+        url_password: "{{ installer_url_pass | default(omit, true) }}"
+        force_basic_auth: "{{ antivirus_installer_basic | bool }}"
+        headers: "{{ antivirus_installer_headers }}"
+        proxy_url: "{{ arcticwolf_windows_proxy_url | default(omit, true) }}"
+      loop:
+        - "{{ arcticwolf_windows_installer }}"
+        - "{{ arcticwolf_customer_file }}"
+      register: arcticwolf_download_result
+      until: arcticwolf_download_result is not failed
+      retries: 3
+      when: not arcticwolf_agent_installed.stat.exists
+
+    - name: "Installing the Arctic Wolf Agent"
+      ansible.windows.win_package:
+        path: "{{ arcticwolf_windows_staging }}\\{{ arcticwolf_windows_installer }}"
+        creates_path: "{{ arcticwolf_windows_agent_path }}"
+        state: present
+      register: arcticwolf_install_result
+      notify: "Restarting the Arctic Wolf Agent Manager"
+      when: not arcticwolf_agent_installed.stat.exists
+
+    - name: "Placing the Sysmon binary the Sysmon Assistant looks for"
+      vars:
+        installer_file:
+          app: "{{ arcticwolf_sysmon_product }}"
+          version: "{{ arcticwolf_sysmon_assistant_version }}"
+          variant: "{{ arcticwolf_variant }}"
+          name: "{{ arcticwolf_sysmon_binary }}"
+      ansible.windows.win_get_url:
+        url: "{{ installer_url }}"
+        dest: "{{ arcticwolf_sysmon_binary_path }}"
+        url_username: "{{ installer_url_user | default(omit, true) }}"
+        url_password: "{{ installer_url_pass | default(omit, true) }}"
+        force_basic_auth: "{{ antivirus_installer_basic | bool }}"
+        headers: "{{ antivirus_installer_headers }}"
+        proxy_url: "{{ arcticwolf_windows_proxy_url | default(omit, true) }}"
+      register: arcticwolf_sysmon_binary_result
+      until: arcticwolf_sysmon_binary_result is not failed
+      retries: 3
+      when:
+        - arcticwolf_install_sysmon | bool
+        - not arcticwolf_sysmon_installed.stat.exists
+        - not arcticwolf_sysmon_binary_present.stat.exists
+
+    - name: "Downloading the Sysmon Assistant installer"
+      vars:
+        installer_file:
+          app: "{{ arcticwolf_sysmon_product }}"
+          version: "{{ arcticwolf_sysmon_assistant_version }}"
+          variant: "{{ arcticwolf_variant }}"
+          name: "{{ arcticwolf_sysmon_assistant_installer }}"
+      ansible.windows.win_get_url:
+        url: "{{ installer_url }}"
+        dest: "{{ arcticwolf_windows_staging }}\\{{ arcticwolf_sysmon_assistant_installer }}"
+        url_username: "{{ installer_url_user | default(omit, true) }}"
+        url_password: "{{ installer_url_pass | default(omit, true) }}"
+        force_basic_auth: "{{ antivirus_installer_basic | bool }}"
+        headers: "{{ antivirus_installer_headers }}"
+        proxy_url: "{{ arcticwolf_windows_proxy_url | default(omit, true) }}"
+      register: arcticwolf_sysmon_download_result
+      until: arcticwolf_sysmon_download_result is not failed
+      retries: 3
+      when:
+        - arcticwolf_install_sysmon | bool
+        - not arcticwolf_sysmon_installed.stat.exists
+
+    - name: "Installing the Sysmon Assistant"
+      ansible.windows.win_package:
+        path: "{{ arcticwolf_windows_staging }}\\{{ arcticwolf_sysmon_assistant_installer }}"
+        creates_path: "{{ arcticwolf_sysmon_assistant_path }}"
+        state: present
+      register: arcticwolf_sysmon_install_result
+      until: arcticwolf_sysmon_install_result is not failed
+      retries: "{{ arcticwolf_sysmon_retries }}"
+      delay: "{{ arcticwolf_sysmon_delay }}"
+      when:
+        - arcticwolf_install_sysmon | bool
+        - not arcticwolf_sysmon_installed.stat.exists
+
+    - name: "Cleaning up the Arctic Wolf staging directory"
+      ansible.windows.win_file:
+        path: "{{ arcticwolf_windows_staging }}"
+        state: absent
+
+    - name: "Reporting the Arctic Wolf Agent state"
+      ansible.builtin.debug:
+        msg:
+          agent_already_installed: "{{ arcticwolf_agent_installed.stat.exists }}"
+          agent_installed_now: "{{ arcticwolf_install_result is changed }}"
+          sysmon_assistant_already_installed: "{{ arcticwolf_sysmon_installed.stat.exists }}"
+          sysmon_assistant_installed_now: "{{ arcticwolf_sysmon_install_result is changed }}"

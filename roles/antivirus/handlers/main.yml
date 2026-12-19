@@ -17,6 +17,11 @@
     state: restarted
   when: clamav_daemon_state != 'stopped'
 
+- name: "Restarting the Arctic Wolf Agent Manager"
+  ansible.windows.win_service:
+    name: "{{ arcticwolf_windows_service }}"
+    state: restarted
+
 - name: "Reloading systemd"
   ansible.builtin.systemd:
     state: stopped

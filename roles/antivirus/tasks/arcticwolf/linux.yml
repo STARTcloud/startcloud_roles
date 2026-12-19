@@ -1,0 +1,127 @@
+---
+- name: "Installing Arctic Wolf Agent on Linux"
+  when: install_arcticwolf | default(false) | bool
+  block:
+    - name: "Checking for an installed Arctic Wolf Agent"
+      ansible.builtin.stat:
+        path: "{{ arcticwolf_linux_agent_path }}"
+      register: arcticwolf_agent_installed
+
+    - name: "Installing the Arctic Wolf Agent package"
+      when: not arcticwolf_agent_installed.stat.exists
+      block:
+        - name: "Asserting the Arctic Wolf Agent archive is named"
+          ansible.builtin.assert:
+            that: arcticwolf_linux_archive | length > 0
+            fail_msg: "arcticwolf_linux_archive names the Arctic Wolf Agent zip of this distribution family and is empty"
+
+        - name: "Ensuring unzip is installed"
+          ansible.builtin.package:
+            name: unzip
+            state: present
+
+        - name: "Ensuring rsyslog is installed"
+          ansible.builtin.package:
+            name: rsyslog
+            state: present
+          when: ansible_os_family == 'Debian'
+
+        - name: "Ensuring rsyslog is running and enabled"
+          ansible.builtin.service:
+            name: rsyslog
+            state: started
+            enabled: true
+          when:
+            - ansible_os_family == 'Debian'
+            - not ansible_check_mode
+
+        - name: "Creating the Arctic Wolf staging directory"
+          ansible.builtin.file:
+            path: "{{ arcticwolf_linux_staging }}"
+            state: directory
+            mode: "0700"
+
+        - name: "Downloading the Arctic Wolf Agent archive"
+          vars:
+            installer_file: "{{ arcticwolf_linux_file }}"
+          ansible.builtin.get_url:
+            url: "{{ installer_url }}"
+            dest: "{{ arcticwolf_linux_staging }}/{{ arcticwolf_linux_archive }}"
+            url_username: "{{ installer_url_user | default(omit, true) }}"
+            url_password: "{{ installer_url_pass | default(omit, true) }}"
+            force_basic_auth: "{{ antivirus_installer_basic | bool }}"
+            headers: "{{ antivirus_installer_headers }}"
+            mode: "0600"
+            timeout: 300
+          environment: "{{ arcticwolf_download_environment }}"
+          register: arcticwolf_download_result
+          until: arcticwolf_download_result is not failed
+          retries: 3
+
+        - name: "Extracting the Arctic Wolf Agent archive"
+          ansible.builtin.unarchive:
+            src: "{{ arcticwolf_linux_staging }}/{{ arcticwolf_linux_archive }}"
+            dest: "{{ arcticwolf_linux_staging }}"
+            remote_src: true
+
+        - name: "Finding the Arctic Wolf Agent package"
+          ansible.builtin.find:
+            paths: "{{ arcticwolf_linux_staging }}"
+            patterns: "{{ '*.deb' if ansible_os_family == 'Debian' else '*.rpm' }}"
+            recurse: true
+          register: arcticwolf_package_files
+
+        - name: "Finding the Arctic Wolf customer file"
+          ansible.builtin.find:
+            paths: "{{ arcticwolf_linux_staging }}"
+            patterns: "{{ arcticwolf_customer_file }}"
+            recurse: true
+          register: arcticwolf_customer_files
+
+        - name: "Asserting the archive holds one package and the customer file"
+          ansible.builtin.assert:
+            that:
+              - arcticwolf_package_files.matched == 1
+              - arcticwolf_customer_files.matched == 1
+            fail_msg: "{{ arcticwolf_linux_archive }} does not hold exactly one package for this distribution family and one {{ arcticwolf_customer_file }}"
+
+        - name: "Placing the Arctic Wolf customer file"
+          ansible.builtin.copy:
+            src: "{{ arcticwolf_customer_files.files[0].path }}"
+            dest: "{{ arcticwolf_customer_json_path }}"
+            remote_src: true
+            owner: root
+            group: root
+            mode: "0600"
+
+        - name: "Installing the Arctic Wolf Agent package on Debian"
+          ansible.builtin.apt:
+            deb: "{{ arcticwolf_package_files.files[0].path }}"
+          environment: "{{ arcticwolf_linux_install_environment }}"
+          register: arcticwolf_install_deb
+          when: ansible_os_family == 'Debian'
+
+        - name: "Installing the Arctic Wolf Agent package on RedHat"
+          ansible.builtin.dnf:
+            name: "{{ arcticwolf_package_files.files[0].path }}"
+            state: present
+            disable_gpg_check: true
+          environment: "{{ arcticwolf_linux_install_environment }}"
+          register: arcticwolf_install_rpm
+          when: ansible_os_family == 'RedHat'
+
+        - name: "Removing the Arctic Wolf customer file"
+          ansible.builtin.file:
+            path: "{{ arcticwolf_customer_json_path }}"
+            state: absent
+
+        - name: "Cleaning up the Arctic Wolf staging directory"
+          ansible.builtin.file:
+            path: "{{ arcticwolf_linux_staging }}"
+            state: absent
+
+    - name: "Reporting the Arctic Wolf Agent state"
+      ansible.builtin.debug:
+        msg:
+          already_installed: "{{ arcticwolf_agent_installed.stat.exists }}"
+          installed_now: "{{ (arcticwolf_install_deb | default({})) is changed or (arcticwolf_install_rpm | default({})) is changed }}"

@@ -1,0 +1,182 @@
+---
+- name: "Installing the malware scan tools on Linux"
+  when: install_scan_tools | default(false) | bool
+  block:
+    - name: "Ensuring the scan tool packages are installed"
+      ansible.builtin.package:
+        name: "{{ scantools_packages }}"
+        state: present
+      when: scantools_packages | length > 0
+
+    - name: "Installing Loki-RS"
+      when: scantools_install_loki | bool
+      block:
+        - name: "Reading the C library version"
+          ansible.builtin.command: ldd --version
+          register: scantools_glibc
+          changed_when: false
+
+        - name: "Recording whether Loki-RS runs on this node"
+          ansible.builtin.set_fact:
+            scantools_loki_runs: "{{ (scantools_glibc.stdout_lines[0].split() | last) is version(scantools_loki_min_glibc, '>=') }}"
+
+        - name: "Checking for an installed Loki-RS"
+          ansible.builtin.stat:
+            path: "{{ scantools_loki_dir }}/loki"
+          register: scantools_loki_installed
+
+        - name: "Creating the Loki-RS directory"
+          ansible.builtin.file:
+            path: "{{ scantools_loki_dir }}"
+            state: directory
+            mode: "0755"
+          when: scantools_loki_runs | bool
+
+        - name: "Downloading Loki-RS"
+          ansible.builtin.get_url:
+            url: "{{ scantools_loki_url }}"
+            dest: "{{ scantools_loki_dir }}/loki.tar.gz"
+            mode: "0644"
+            timeout: 300
+          environment: "{{ scantools_download_environment }}"
+          register: scantools_loki_download
+          until: scantools_loki_download is not failed
+          retries: 3
+          when:
+            - scantools_loki_runs | bool
+            - not scantools_loki_installed.stat.exists
+
+        - name: "Extracting Loki-RS"
+          ansible.builtin.unarchive:
+            src: "{{ scantools_loki_dir }}/loki.tar.gz"
+            dest: "{{ scantools_loki_dir }}"
+            remote_src: true
+            creates: "{{ scantools_loki_dir }}/loki"
+          when:
+            - scantools_loki_runs | bool
+            - not scantools_loki_installed.stat.exists
+
+        - name: "Updating the Loki-RS signatures"
+          ansible.builtin.command:
+            cmd: "{{ scantools_loki_dir }}/loki-util update"
+            chdir: "{{ scantools_loki_dir }}"
+          environment: "{{ scantools_update_environment }}"
+          changed_when: true
+          when:
+            - scantools_loki_runs | bool
+            - scantools_loki_update | bool
+            - not ansible_check_mode
+
+    - name: "Installing the YARA Forge rules"
+      when: scantools_install_yara_rules | bool
+      block:
+        - name: "Checking for the YARA Forge rules"
+          ansible.builtin.stat:
+            path: "{{ scantools_yara_rules_file }}"
+          register: scantools_yara_rules_installed
+
+        - name: "Creating the YARA rules directory"
+          ansible.builtin.file:
+            path: "{{ scantools_yara_dir }}"
+            state: directory
+            mode: "0755"
+
+        - name: "Downloading the YARA Forge rules"
+          ansible.builtin.get_url:
+            url: "{{ scantools_yara_rules_url }}"
+            dest: "{{ scantools_yara_dir }}/yara-forge-rules-core.zip"
+            mode: "0644"
+            timeout: 300
+          environment: "{{ scantools_download_environment }}"
+          register: scantools_yara_rules_download
+          until: scantools_yara_rules_download is not failed
+          retries: 3
+          when: not scantools_yara_rules_installed.stat.exists
+
+        - name: "Extracting the YARA Forge rules"
+          ansible.builtin.unarchive:
+            src: "{{ scantools_yara_dir }}/yara-forge-rules-core.zip"
+            dest: "{{ scantools_yara_dir }}"
+            remote_src: true
+            creates: "{{ scantools_yara_rules_file }}"
+          when: not scantools_yara_rules_installed.stat.exists
+
+    - name: "Installing THOR Lite"
+      when: scantools_install_thor | bool
+      block:
+        - name: "Asserting the THOR Lite licence file is named"
+          ansible.builtin.assert:
+            that: scantools_thor_licence | length > 0
+            fail_msg: "scantools_thor_licence names the THOR Lite licence file and is empty"
+
+        - name: "Checking for an installed THOR Lite"
+          ansible.builtin.stat:
+            path: "{{ scantools_thor_dir }}/thor-lite-linux-64"
+          register: scantools_thor_installed
+
+        - name: "Creating the THOR Lite directory"
+          ansible.builtin.file:
+            path: "{{ scantools_thor_dir }}"
+            state: directory
+            mode: "0750"
+
+        - name: "Downloading THOR Lite and its licence"
+          vars:
+            installer_file:
+              app: "{{ scantools_thor_product }}"
+              version: "{{ scantools_thor_version }}"
+              variant: "{{ scantools_thor_variant }}"
+              name: "{{ item }}"
+          ansible.builtin.get_url:
+            url: "{{ installer_url }}"
+            dest: "{{ scantools_thor_dir }}/{{ item }}"
+            url_username: "{{ installer_url_user | default(omit, true) }}"
+            url_password: "{{ installer_url_pass | default(omit, true) }}"
+            force_basic_auth: "{{ antivirus_installer_basic | bool }}"
+            headers: "{{ antivirus_installer_headers }}"
+            mode: "0640"
+            timeout: 300
+          environment: "{{ scantools_download_environment }}"
+          loop:
+            - "{{ scantools_thor_archive }}"
+            - "{{ scantools_thor_licence }}"
+          register: scantools_thor_download
+          until: scantools_thor_download is not failed
+          retries: 3
+          when: not scantools_thor_installed.stat.exists
+
+        - name: "Extracting THOR Lite"
+          ansible.builtin.unarchive:
+            src: "{{ scantools_thor_dir }}/{{ scantools_thor_archive }}"
+            dest: "{{ scantools_thor_dir }}"
+            remote_src: true
+            creates: "{{ scantools_thor_dir }}/thor-lite-linux-64"
+          when: not scantools_thor_installed.stat.exists
+
+        - name: "Updating the THOR Lite signatures"
+          ansible.builtin.command:
+            cmd: "{{ scantools_thor_dir }}/thor-lite-util update"
+            chdir: "{{ scantools_thor_dir }}"
+          environment: "{{ scantools_update_environment }}"
+          changed_when: true
+          when:
+            - scantools_thor_update | bool
+            - not ansible_check_mode
+
+    - name: "Placing the scan script"
+      ansible.builtin.copy:
+        src: scan
+        dest: "{{ scantools_script_path }}"
+        owner: root
+        group: root
+        mode: "0750"
+      when: scantools_install_script | bool
+
+    - name: "Reporting the scan tools"
+      ansible.builtin.debug:
+        msg:
+          packages: "{{ scantools_packages }}"
+          loki: "{{ (scantools_install_loki | bool) and (scantools_loki_runs | default(false) | bool) }}"
+          yara_rules: "{{ scantools_install_yara_rules | bool }}"
+          thor: "{{ scantools_install_thor | bool }}"
+          script: "{{ scantools_install_script | bool }}"

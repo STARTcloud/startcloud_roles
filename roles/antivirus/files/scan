@@ -1,0 +1,482 @@
+#!/bin/bash
+set -u
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+CONF=/etc/scan.conf
+TARGET=/mnt/target
+EXTRA=/mnt/extra
+LOGBASE=/root/scan-logs
+THOR_DIR=/opt/thor
+LOKI_DIR=/opt/loki
+YARA_RULES=/opt/yara/packages/core/yara-rules-core.yar
+CLAM_OPTS="-r --infected"
+THOR_OPTS="--intense"
+SOPHOS_AV=/opt/sophos-spl/plugins/av/bin/avscanner
+[ -f "$CONF" ] && . "$CONF"
+case "$LOGBASE" in /*) ;; *) LOGBASE="/root/$LOGBASE" ;; esac
+COVER=scan-cover
+WORK=/run/scan
+PROBE=/mnt/scan-probe
+TOOLS_ALL="clamav chkrootkit rkhunter thor loki yara sophos"
+mkdir -p "$WORK" "$LOGBASE" "$TARGET" "$EXTRA"
+TABLE="$WORK/table"
+EXCL="$WORK/exclude"
+TOOLS="$WORK/tools"
+STATE="$WORK/logdir"
+[ -f "$TOOLS" ] || echo "$TOOLS_ALL" | tr ' ' '\n' > "$TOOLS"
+touch "$EXCL"
+
+save_conf() {
+    {
+        echo "TARGET=$TARGET"
+        echo "EXTRA=$EXTRA"
+        echo "LOGBASE=$LOGBASE"
+        echo "THOR_DIR=$THOR_DIR"
+        echo "LOKI_DIR=$LOKI_DIR"
+        echo "YARA_RULES=$YARA_RULES"
+        echo "CLAM_OPTS=\"$CLAM_OPTS\""
+        echo "THOR_OPTS=\"$THOR_OPTS\""
+        echo "SOPHOS_AV=$SOPHOS_AV"
+    } > "$CONF"
+}
+
+ts() { date '+%F %T'; }
+stick_disk() { lsblk -no PKNAME "$(findmnt -no SOURCE /)" 2>/dev/null | head -n1; }
+logdir() { [ -f "$STATE" ] && cat "$STATE"; }
+canon() { readlink -f "$1" 2>/dev/null || echo "$1"; }
+is_mounted() { findmnt -rn "$1" >/dev/null 2>&1; }
+row() { sed -n "${1}p" "$TABLE"; }
+
+mount_opts() {
+    case "$1" in
+        ext2|ext3|ext4) echo "ro,noexec,nodev,nosuid,noload" ;;
+        xfs) echo "ro,noexec,nodev,nosuid,norecovery" ;;
+        btrfs|vfat|ntfs|ntfs3|exfat|f2fs|jfs|reiserfs) echo "ro,noexec,nodev,nosuid" ;;
+        *) return 1 ;;
+    esac
+}
+
+candidates() {
+    local stick part size fstype type label
+    stick=$(stick_disk)
+    lsblk -rpno NAME,SIZE,FSTYPE,TYPE,LABEL | while read -r part size fstype type label; do
+        [ -z "$fstype" ] && continue
+        case "$fstype" in swap|linux_raid_member|LVM2_member|crypto_LUKS) continue ;; esac
+        case "$part" in /dev/loop*|/dev/"$stick"*) continue ;; esac
+        [ "$(lsblk -no PKNAME "$part" 2>/dev/null | head -n1)" = "$stick" ] && continue
+        mount_opts "$fstype" >/dev/null 2>&1 || continue
+        echo "$part $size $fstype ${label:--}"
+    done
+}
+
+by_col() { lsblk -rpno "NAME,$1" | awk -v v="$2" '$2==v{print $1; exit}'; }
+
+scsi_disks() {
+    local stick
+    stick=$(stick_disk)
+    lsblk -rpno NAME,TYPE,HCTL | awk -v s="/dev/$stick" '$2=="disk" && $3!="" && $1!=s { split($3,h,":"); print h[1], h[2], h[3], h[4], $1 }' | sort -n -k1,1 -k2,2 -k3,3 -k4,4 | awk '{print $5}'
+}
+
+by_sd() {
+    local name=${1#/dev/sd} letter num disk part
+    letter=${name:0:1}
+    num=${name:1}
+    [ ${#letter} -eq 1 ] || { echo ""; return; }
+    case "$num" in *[!0-9]*) echo ""; return ;; esac
+    disk=$(scsi_disks | sed -n "$(( $(printf '%d' "'$letter") - 96 ))p")
+    [ -n "$disk" ] || { echo ""; return; }
+    [ -z "$num" ] && { echo "$disk"; return; }
+    for part in "$disk$num" "${disk}p$num"; do [ -e "$part" ] && { echo "$part"; return; }; done
+    echo ""
+}
+
+by_md() {
+    local want=${1#/dev/md} dev
+    for dev in $(lsblk -rpno NAME,TYPE | awk '$2 ~ /^raid/ {print $1}' | sort -u); do
+        [ "$(mdadm --detail "$dev" 2>/dev/null | sed -n 's/^ *Name : [^:]*:\([0-9]*\).*/\1/p')" = "$want" ] && { echo "$dev"; return; }
+    done
+    echo ""
+}
+
+resolve_spec() {
+    case "$1" in
+        UUID=*) by_col UUID "${1#UUID=}" ;;
+        LABEL=*) by_col LABEL "${1#LABEL=}" ;;
+        PARTUUID=*) by_col PARTUUID "${1#PARTUUID=}" ;;
+        /dev/mapper/*) [ -e "$1" ] && canon "$1" ;;
+        /dev/sd*) by_sd "$1" ;;
+        /dev/md*) by_md "$1" ;;
+        /dev/nvme*|/dev/vd*|/dev/hd*|/dev/xvd*) echo "" ;;
+        /dev/*) [ -e "$1" ] && canon "$1" ;;
+        *) echo "" ;;
+    esac
+}
+
+matched() {
+    local c d
+    c=$(canon "$1")
+    while IFS='|' read -r _ d _; do
+        [ "$d" = "?" ] && continue
+        [ "$(canon "$d")" = "$c" ] && return 0
+    done < "$TABLE.tmp"
+    return 1
+}
+
+assign() {
+    awk -F'|' -v OFS='|' -v mp="$1" -v dev="$2" '
+        $2==dev && $1 ~ /^unlabeled-/ { fs=$3; sz=$4; lines[NR]=$1 "|=|" $3 "|" $4 "|-|used by " mp; next }
+        { lines[NR]=$0 }
+        END { for (i=1;i<=NR;i++) { split(lines[i],f,"|"); if (f[1]==mp && f[2]=="?") print mp,dev,fs,sz,f[5],""; else print lines[i] } }
+    ' "$TABLE" > "$TABLE.new" && mv "$TABLE.new" "$TABLE"
+}
+
+discover() {
+    local part size fstype label opts spec mp fst rest dev host n=0
+    [ -n "$(target_mounts)" ] && { echo "unmount everything first (0 in the main menu), then rescan"; return 1; }
+    command -v mdadm >/dev/null 2>&1 && mdadm --assemble --scan >/dev/null 2>&1
+    command -v vgchange >/dev/null 2>&1 && { vgscan >/dev/null 2>&1; vgchange -ay >/dev/null 2>&1; }
+    mkdir -p "$PROBE"
+    : > "$TABLE.tmp"
+    while read -r part size fstype label; do
+        opts=$(mount_opts "$fstype")
+        mount -t "$fstype" -o "$opts" "$part" "$PROBE" 2>/dev/null || continue
+        if [ -f "$PROBE/etc/fstab" ]; then
+            host=$(tr -d '[:space:]' < "$PROBE/etc/hostname" 2>/dev/null)
+            [ -z "$host" ] && host=unknown
+            echo "/|$part|$fstype|$size|$host|" >> "$TABLE.tmp"
+            grep -vE '^\s*(#|$)' "$PROBE/etc/fstab" | while read -r spec mp fst rest; do
+                [ "$mp" = "/" ] && continue
+                case "$mp" in /*) ;; *) continue ;; esac
+                case "$fst" in swap|tmpfs|devpts|sysfs|proc|nfs|nfs4|cifs|none|bind) continue ;; esac
+                case "$rest" in *bind*) continue ;; esac
+                dev=$(resolve_spec "$spec")
+                if [ -n "$dev" ]; then
+                    fst=$(lsblk -rno FSTYPE "$dev" 2>/dev/null | head -n1)
+                    [ -z "$fst" ] && continue
+                    mount_opts "$fst" >/dev/null 2>&1 || continue
+                    echo "$mp|$dev|$fst|$(lsblk -rno SIZE "$dev" | head -n1)|$host|" >> "$TABLE.tmp"
+                else
+                    echo "$mp|?|$fst|?|$host|fstab says $spec" >> "$TABLE.tmp"
+                fi
+            done
+        fi
+        umount "$PROBE"
+    done < <(candidates)
+    while read -r part size fstype label; do
+        matched "$part" && continue
+        n=$((n+1))
+        echo "unlabeled-$n|$part|$fstype|$size|-|" >> "$TABLE.tmp"
+    done < <(candidates)
+    sort -u -t'|' -k5,5r -k1,1 "$TABLE.tmp" > "$TABLE"
+    rm -f "$TABLE.tmp"
+    rmdir "$PROBE" 2>/dev/null
+}
+
+where_of() {
+    case "$1" in
+        /) echo "$TARGET" ;;
+        /*) echo "${TARGET}${1%/}" ;;
+        *) echo "$EXTRA/$1" ;;
+    esac
+}
+
+mount_root() {
+    local dev fstype
+    IFS='|' read -r _ dev fstype _ <<< "$(awk -F'|' '$1=="/"' "$TABLE" | head -n1)"
+    [ -n "$dev" ] || { echo "no / in the list"; return 1; }
+    mount_row / "$dev" "$fstype" && echo "mounted /"
+}
+
+mount_row() {
+    local mp=$1 dev=$2 fstype=$3 opts where
+    [ "$dev" = "?" ] && { echo "$mp has no file system yet: assign one with ROW=ROW"; return 1; }
+    [ "$dev" = "=" ] && { echo "$mp is already used by a mount point above"; return 1; }
+    opts=$(mount_opts "$fstype")
+    where=$(where_of "$mp")
+    case "$mp" in
+        /) mkdir -p "$where" ;;
+        /*) is_mounted "$TARGET" || mount_root || return 1 ;;
+        *) mkdir -p "$where" ;;
+    esac
+    is_mounted "$where" && return 0
+    mount -t "$fstype" -o "$opts" "$dev" "$where" 2>/tmp/scan-mount.err || { echo "cannot mount $mp: $(tr '\n' ' ' < /tmp/scan-mount.err)"; return 1; }
+}
+
+umount_row() {
+    local where m
+    where=$(where_of "$1")
+    is_mounted "$where" || return 0
+    for m in $(findmnt -rno TARGET -R "$where" | sort -r); do umount "$m" 2>/dev/null; done
+}
+
+open_logdir() {
+    local host d
+    [ -n "$(logdir)" ] && [ -d "$(logdir)" ] && return 0
+    host=$(awk -F'|' '$1=="/"{print $5; exit}' "$TABLE")
+    [ -z "$host" ] && host=target
+    d="$LOGBASE/${host}-$(date +%Y%m%d-%H%M)"
+    mkdir -p "$d"
+    echo "$d" > "$STATE"
+}
+
+menu_targets() {
+    local i n pick mp dev fstype size host note box where a b
+    [ -s "$TABLE" ] || { echo "looking for the target's file systems ..."; discover; }
+    [ -s "$TABLE" ] || { echo "no file systems found"; return 1; }
+    while true; do
+        echo
+        echo "TARGETS   number = mount/unmount read-only   A=B gives mount point A the file system B"
+        echo "          r rescan   b back"
+        i=0
+        while IFS='|' read -r mp dev fstype size host note; do
+            i=$((i+1))
+            if [ "$dev" = "?" ]; then box="[?]"
+            elif [ "$dev" = "=" ]; then box="[=]"
+            elif is_mounted "$(where_of "$mp")"; then box="[x]"
+            else box="[ ]"; fi
+            printf ' %2d  %s  %-14s %-6s %8s  %-10s %s\n' "$i" "$box" "$mp" "$fstype" "$size" "$host" "$note"
+        done < "$TABLE"
+        n=$i
+        read -r -p "targets> " pick
+        case "$pick" in
+            b|B|"") return 0 ;;
+            r|R) discover; continue ;;
+        esac
+        for i in $pick; do
+            case "$i" in
+                *=*)
+                    a=${i%%=*}; b=${i#*=}
+                    case "$a$b" in ''|*[!0-9]*) echo "use ROW=ROW"; continue ;; esac
+                    [ "$a" -ge 1 ] && [ "$a" -le "$n" ] && [ "$b" -ge 1 ] && [ "$b" -le "$n" ] || continue
+                    IFS='|' read -r mp dev fstype size host note <<< "$(row "$a")"
+                    [ "$dev" = "?" ] || { echo "row $a already has a file system"; continue; }
+                    IFS='|' read -r _ dev _ <<< "$(row "$b")"
+                    row "$b" | grep -q '^unlabeled-' && [ "$dev" != "=" ] || { echo "row $b is not a free unlabeled file system"; continue; }
+                    assign "$mp" "$dev" && echo "$mp = $dev"
+                    continue ;;
+                ''|*[!0-9]*) continue ;;
+            esac
+            [ "$i" -ge 1 ] && [ "$i" -le "$n" ] || continue
+            IFS='|' read -r mp dev fstype size host note <<< "$(row "$i")"
+            where=$(where_of "$mp")
+            if [ "$dev" != "?" ] && is_mounted "$where"; then
+                umount_row "$mp" && echo "unmounted $mp"
+            else
+                mount_row "$mp" "$dev" "$fstype" && { echo "mounted $mp"; open_logdir; }
+            fi
+        done
+    done
+}
+
+all_mounts() { findmnt -rno TARGET 2>/dev/null | grep -E "^($TARGET|$EXTRA)(/|\$)" | sort; }
+
+target_mounts() { findmnt -rno TARGET,SOURCE 2>/dev/null | awk -v c="$COVER" '$2!=c{print $1}' | grep -E "^($TARGET|$EXTRA)(/|\$)" | sort -u; }
+
+scan_paths() { target_mounts; }
+
+scan_roots() {
+    local p q nested
+    for p in $(target_mounts); do
+        nested=0
+        for q in $(target_mounts); do
+            [ "$p" != "$q" ] && case "$p" in "$q"/*) nested=1 ;; esac
+        done
+        [ "$nested" -eq 0 ] && echo "$p"
+    done
+}
+
+is_covered() { findmnt -rno SOURCE "$1" 2>/dev/null | grep -qx "$COVER"; }
+
+cover_excludes() {
+    local line dir
+    while read -r line; do
+        [ -z "$line" ] && continue
+        dir="$TARGET$line"
+        if [ ! -d "$dir" ]; then echo "exclude not found on the target: $line"; continue; fi
+        is_covered "$dir" && continue
+        mount -t tmpfs -o ro,size=1m "$COVER" "$dir" && echo "excluded: $line"
+    done < "$EXCL"
+}
+
+uncover() {
+    local dir="$TARGET$1"
+    is_covered "$dir" && umount "$dir" 2>/dev/null
+}
+
+menu_exclude() {
+    local i pick line
+    while true; do
+        echo
+        echo "EXCLUDED FOLDERS  (target paths; number removes, + adds, b back)"
+        i=0
+        while read -r line; do i=$((i+1)); printf ' %2d  %s\n' "$i" "$line"; done < "$EXCL"
+        [ "$i" -eq 0 ] && echo "     none"
+        read -r -p "exclude> " pick
+        case "$pick" in
+            b|B|"") return 0 ;;
+            +*) line=$(echo "${pick#+}" | sed 's/^ *//'); [ -z "$line" ] && read -r -p "path on the target to exclude (e.g. /database/backups)> " line; [ -n "$line" ] && echo "${line%/}" >> "$EXCL"; is_mounted "$TARGET" && cover_excludes ;;
+            *) for i in $pick; do case "$i" in ''|*[!0-9]*) continue ;; esac; line=$(sed -n "${i}p" "$EXCL"); [ -n "$line" ] && uncover "$line"; sed -i "${i}d" "$EXCL" 2>/dev/null; done ;;
+        esac
+    done
+}
+
+tool_on() { grep -qx "$1" "$TOOLS"; }
+
+menu_tools() {
+    local i pick t
+    while true; do
+        echo
+        echo "TOOLS  (number toggles, a all, n none, b back)"
+        i=0
+        for t in $TOOLS_ALL; do
+            i=$((i+1))
+            if tool_on "$t"; then printf ' %2d  [x]  %s\n' "$i" "$t"; else printf ' %2d  [ ]  %s\n' "$i" "$t"; fi
+        done
+        read -r -p "tools> " pick
+        case "$pick" in
+            b|B|"") return 0 ;;
+            a|A) echo "$TOOLS_ALL" | tr ' ' '\n' > "$TOOLS" ;;
+            n|N) : > "$TOOLS" ;;
+            *) for i in $pick; do
+                   case "$i" in ''|*[!0-9]*) continue ;; esac
+                   t=$(echo "$TOOLS_ALL" | tr ' ' '\n' | sed -n "${i}p")
+                   [ -z "$t" ] && continue
+                   if tool_on "$t"; then sed -i "/^$t\$/d" "$TOOLS"; else echo "$t" >> "$TOOLS"; fi
+               done ;;
+        esac
+    done
+}
+
+run_tool() {
+    local d=$1 name=$2 rc; shift 2
+    { echo "$(ts) start $name"; echo "paths:"; scan_paths; echo "excluded:"; cat "$EXCL"; echo; } >> "$d/$name.log"
+    "$@" 2>&1 | tee -a "$d/$name.log"
+    rc=${PIPESTATUS[0]}
+    echo "$(ts) end $name exit $rc" >> "$d/$name.log"
+}
+
+t_clamav() { run_tool "$1" clamav clamscan $CLAM_OPTS $(scan_roots); }
+t_chkrootkit() { local r; for r in $(scan_roots); do [ -d "$r/etc" ] && run_tool "$1" chkrootkit chkrootkit -r "$r"; done; }
+t_rkhunter() {
+    local r
+    if rkhunter --help 2>&1 | grep -q -- '--rootdir'; then
+        for r in $(scan_roots); do [ -d "$r/etc" ] && run_tool "$1" rkhunter rkhunter --check --sk --nocolors --rootdir "$r"; done
+    else
+        echo "rkhunter here has no --rootdir option, so it cannot scan a mounted disk" | tee -a "$1/rkhunter.log"
+    fi
+}
+t_thor() { mkdir -p "$1/thor"; ( cd "$1/thor" && run_tool "$1" thor "$THOR_DIR/thor-lite-linux-64" -a FileScan $THOR_OPTS $(scan_roots | sed 's/^/-p /') ); }
+t_loki() { local p s; mkdir -p "$1/loki"; for p in $(scan_paths); do s=$(echo "$p" | tr / _); ( cd "$LOKI_DIR" && run_tool "$1" loki "$LOKI_DIR/loki" --no-tui --no-procs --scan-all-files --no-html -l "$1/loki/loki$s.log" -j "$1/loki/loki$s.jsonl" -f "$p" ); done; }
+t_yara() { local list="$WORK/yara-files"; find $(scan_roots) -type f > "$list" 2>/dev/null; run_tool "$1" yara yara -N -w --scan-list "$YARA_RULES" "$list"; }
+t_sophos() {
+    local p s
+    if [ ! -x "$SOPHOS_AV" ]; then echo "sophos avscanner is not installed at $SOPHOS_AV" | tee -a "$1/sophos.log"; return 1; fi
+    for p in $(scan_paths); do s=$(echo "$p" | tr / _); run_tool "$1" sophos "$SOPHOS_AV" "$p" --scan-archives -o "$1/sophos-avscanner$s.log"; done
+}
+
+do_run() {
+    local d t
+    d=$(logdir)
+    [ -z "$(scan_paths)" ] && { echo "nothing mounted, use TARGETS first"; return 1; }
+    [ -z "$d" ] || [ ! -d "$d" ] && { open_logdir; d=$(logdir); }
+    [ -s "$TOOLS" ] || { echo "no tools checked, use TOOLS first"; return 1; }
+    cover_excludes
+    echo "scanning:"; scan_paths; echo "logs: $d"
+    for t in $TOOLS_ALL; do
+        tool_on "$t" || continue
+        echo; echo "===== $t  $(ts) ====="
+        "t_$t" "$d"
+    done
+    do_summary
+}
+
+count() { [ -f "$1" ] || { echo "-"; return; }; grep -c -E "$2" "$1"; }
+
+do_summary() {
+    local d
+    d=$(logdir)
+    [ -z "$d" ] || [ ! -d "$d" ] && d=$(ls -1d "$LOGBASE"/*/ 2>/dev/null | sort | tail -n1)
+    [ -z "$d" ] && { echo "no logs yet"; return 1; }
+    d=${d%/}
+    {
+        echo "SUMMARY  $d  ($(ts))"
+        echo " clamav     infected : $(count "$d/clamav.log" ' FOUND$')"
+        echo " chkrootkit INFECTED : $(count "$d/chkrootkit.log" 'INFECTED')"
+        echo " rkhunter   Warning  : $(count "$d/rkhunter.log" 'Warning')"
+        echo " thor       Alert    : $(count "$d/thor.log" '^[[:space:]]*Alert ')  Warning: $(count "$d/thor.log" '^[[:space:]]*Warning ')  Notice: $(count "$d/thor.log" '^[[:space:]]*Notice ')"
+        echo " loki       Alert    : $(count "$d/loki.log" '\bALERT\b')  Warning: $(count "$d/loki.log" '\bWARNING\b')"
+        echo " yara       matches  : $(count "$d/yara.log" "^[A-Za-z0-9_]+ ($TARGET|$EXTRA)")"
+        echo " sophos     exit codes: $([ -f "$d/sophos.log" ] && sed -n 's/.* end sophos exit \([0-9]*\)$/\1/p' "$d/sophos.log" | tr '\n' ' ')  (0 clean, 24 malicious file found, 8 or 36 error, 16 password-protected file)"
+        echo " files:"; ls -1 "$d" | sed 's/^/   /'
+    } | tee "$d/summary.txt"
+}
+
+do_logpath() {
+    local new
+    echo "log base: $LOGBASE"
+    read -r -p "new log base (empty keeps it)> " new
+    [ -z "$new" ] && return 0
+    case "$new" in /*) ;; *) new="$PWD/$new" ;; esac
+    mkdir -p "$new" || { echo "cannot create $new"; return 1; }
+    LOGBASE=$new
+    save_conf
+    rm -f "$STATE"
+    echo "log base now $LOGBASE"
+}
+
+do_status() {
+    echo " log base : $LOGBASE"
+    echo " log dir  : $(logdir)"
+    echo " mounted  :"; scan_paths | sed 's/^/   /'
+    echo " excluded :"; sed 's/^/   /' "$EXCL"
+    echo " tools    : $(tr '\n' ' ' < "$TOOLS")"
+    echo " clamav   : $(sigtool --info /var/lib/clamav/daily.cvd 2>/dev/null | grep -E 'Build time' | cut -d: -f2-)"
+    echo " thor     : sigs $(cat "$THOR_DIR/signatures/sigrev" 2>/dev/null)"
+    echo " yara     : $(stat -c %y "$YARA_RULES" 2>/dev/null | cut -d. -f1)"
+    echo " sophos   : $(grep -h PRODUCT_VERSION "${SOPHOS_AV%/bin/avscanner}/VERSION.ini" 2>/dev/null | cut -d= -f2)"
+}
+
+do_quit() {
+    local m
+    sync
+    for m in $(all_mounts | sort -r); do umount "$m" 2>/dev/null; done
+    rm -f "$STATE"
+    sync
+    exit 0
+}
+
+menu() {
+    while true; do
+        echo
+        echo "===== SCAN =====   mounted: $(scan_paths | wc -l)   tools: $(wc -l < "$TOOLS")   logs: $(logdir)"
+        echo " 1  targets   (check the mount points to scan)"
+        echo " 2  exclude   (folders to skip)"
+        echo " 3  tools     (check which scanners run)"
+        echo " 4  log path"
+        echo " 5  RUN"
+        echo " 6  summary"
+        echo " 7  status"
+        echo " 0  unmount all and quit"
+        read -r -p "> " c
+        case "$c" in
+            1) menu_targets ;;
+            2) menu_exclude ;;
+            3) menu_tools ;;
+            4) do_logpath ;;
+            5) do_run ;;
+            6) do_summary ;;
+            7) do_status ;;
+            0|q|Q) do_quit ;;
+            *) echo "?" ;;
+        esac
+    done
+}
+
+case "${1:-}" in
+    run) do_run ;;
+    sum|summary) do_summary ;;
+    status) do_status ;;
+    umnt) do_quit ;;
+    "") menu ;;
+    *) echo "usage: scan [run|summary|status|umnt]"; exit 1 ;;
+esac

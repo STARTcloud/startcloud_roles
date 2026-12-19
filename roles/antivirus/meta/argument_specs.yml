@@ -4,6 +4,8 @@ argument_specs:
     short_description: Antivirus installation and configuration
     description:
       - Installs and configures antivirus on Linux and Windows guests, supporting ClamAV (with freshclam) and Sophos.
+      - Installs the Arctic Wolf Agent (with the Sysmon Assistant on Windows) and CylancePROTECT with CylanceOPTICS.
+      - Installs the malware scan tool set on Debian.
     author: Mark Gilbert
     options:
       run_tasks:
@@ -38,3 +40,331 @@ argument_specs:
         type: bool
         default: true
         description: Removes the antivirus tray icon from Windows startup (ClamWin's Run entry).
+      use_proxy:
+        type: bool
+        default: false
+        description: When true the Arctic Wolf downloads go through http://proxy_server:proxy_port.
+      antivirus_installer_bearer:
+        type: str
+        description: Bearer token for the installer store, read from secrets (installer_url_bearer); when set it is sent in place of installer_url_user and installer_url_pass.
+      antivirus_installer_headers:
+        type: dict
+        description: Headers of every installer download; carries the Authorization header when antivirus_installer_bearer is set.
+      antivirus_installer_basic:
+        type: bool
+        description: Whether the installer downloads send installer_url_user and installer_url_pass as Basic auth; true when no bearer token is set and a user is.
+      arcticwolf_download_environment:
+        type: dict
+        description: Environment of the Linux Arctic Wolf download; carries http_proxy and https_proxy when use_proxy is true.
+      arcticwolf_windows_proxy_url:
+        type: str
+        description: Proxy URL of the Windows Arctic Wolf downloads; empty uses no proxy. Built from proxy_server and proxy_port when use_proxy is true.
+      arcticwolf_product:
+        type: str
+        default: arcticwolf-agent
+        description: Product (app) segment of the shared installer_url pattern for the Arctic Wolf Agent files.
+      arcticwolf_variant:
+        type: str
+        default: release
+        description: Patch (variant) segment of the shared installer_url pattern for every Arctic Wolf file.
+      arcticwolf_customer_file:
+        type: str
+        default: customer.json
+        description: Name of the customer file Arctic Wolf ships beside the Agent installer; it is never edited.
+      arcticwolf_agent_version:
+        type: str
+        default: "2026-01_47"
+        description: Release of the Windows Arctic Wolf Agent installer to download.
+      arcticwolf_windows_installer:
+        type: str
+        default: "arcticwolfagent-{{ arcticwolf_agent_version }}.msi"
+        description: File name of the Windows Arctic Wolf Agent installer.
+      arcticwolf_windows_staging:
+        type: str
+        default: 'C:\Windows\Temp\arcticwolf'
+        description: Windows directory the installers are downloaded to and run from; removed after the install.
+      arcticwolf_windows_agent_path:
+        type: str
+        default: 'C:\Program Files (x86)\Arctic Wolf Networks\Agent\scout-client.exe'
+        description: File whose presence means the Windows Agent is installed.
+      arcticwolf_windows_service:
+        type: str
+        default: ArcticWolfAgentMgr
+        description: Windows service restarted after a fresh Agent install so it finishes its modules.
+      arcticwolf_install_sysmon:
+        type: bool
+        default: true
+        description: Whether the Sysmon Assistant is installed beside the Windows Agent.
+      arcticwolf_sysmon_product:
+        type: str
+        default: arcticwolf-sysmon-assistant
+        description: Product (app) segment of the shared installer_url pattern for the Sysmon Assistant files.
+      arcticwolf_sysmon_assistant_version:
+        type: str
+        default: "1.0.6"
+        description: Release of the Sysmon Assistant installer to download.
+      arcticwolf_sysmon_assistant_installer:
+        type: str
+        default: "sysmon-assistant-{{ arcticwolf_sysmon_assistant_version }}.msi"
+        description: File name of the Sysmon Assistant installer.
+      arcticwolf_sysmon_assistant_path:
+        type: str
+        default: 'C:\Program Files\Arctic Wolf Networks\Sysmon Assistant\Sysmon64.exe'
+        description: File whose presence means the Sysmon Assistant is installed.
+      arcticwolf_sysmon_binary:
+        type: str
+        default: Sysmon64.exe
+        description: File name of the Sysmon binary the Sysmon Assistant installer looks for.
+      arcticwolf_sysmon_binary_path:
+        type: str
+        default: 'C:\Windows\System32\Sysmon64.exe'
+        description: Where the Sysmon binary is placed; the Sysmon Assistant installer reads it from its working directory or from this path.
+      arcticwolf_sysmon_retries:
+        type: int
+        default: 5
+        description: Tries of the Sysmon Assistant install; it is refused while the Agent installs its own modules.
+      arcticwolf_sysmon_delay:
+        type: int
+        default: 60
+        description: Seconds between tries of the Sysmon Assistant install.
+      arcticwolf_linux_version:
+        type: str
+        default: "2026-04_96"
+        description: Release of the Linux Arctic Wolf Agent archive to download.
+      arcticwolf_linux_archive:
+        type: str
+        default: ""
+        description: File name of the Arctic Wolf Agent zip for the node's distribution family (deb or rpm); it holds the package and the customer file.
+      arcticwolf_linux_file:
+        type: dict
+        description: The Linux Agent archive described as app, version, variant and name for the shared installer_url pattern.
+      arcticwolf_linux_staging:
+        type: str
+        default: /tmp/arcticwolf
+        description: Linux directory the archive is downloaded to and extracted in; removed after the install.
+      arcticwolf_linux_agent_path:
+        type: str
+        default: /var/arcticwolfnetworks/agent
+        description: Directory whose presence means the Linux Agent is installed.
+      arcticwolf_customer_json_path:
+        type: str
+        default: /tmp/customer.json
+        description: Where the customer file is placed for the Linux install; Arctic Wolf requires /tmp. Removed after the install.
+      arcticwolf_disable_agent_desktop:
+        type: bool
+        default: true
+        description: Leaves the Agent desktop component out on Linux, as Arctic Wolf prescribes for nodes without a GUI.
+      arcticwolf_linux_install_environment:
+        type: dict
+        description: Environment of the Linux package install (DEBIAN_FRONTEND, AWN_CUSTOMER_JSON and, when set, DISABLE_AGENT_DESKTOP).
+      cylance_download_environment:
+        type: dict
+        description: Environment of the Linux Cylance download; carries http_proxy and https_proxy when use_proxy is true.
+      cylance_proxy_url:
+        type: str
+        description: Proxy of the Windows Cylance downloads and of the agent's ProxyServer registry value; empty uses none. Built from proxy_server and proxy_port when use_proxy is true.
+      cylance_install_token:
+        type: str
+        description: Installation token of the Cylance console (Settings > Application); resolved from secrets.
+      cylance_variant:
+        type: str
+        default: release
+        description: Patch (variant) segment of the shared installer_url pattern for every Cylance file.
+      cylance_protect_product:
+        type: str
+        default: cylance-protect
+        description: Product (app) segment of the shared installer_url pattern for the CylancePROTECT files.
+      cylance_optics_product:
+        type: str
+        default: cylance-optics
+        description: Product (app) segment of the shared installer_url pattern for the CylanceOPTICS files.
+      cylance_install_optics:
+        type: bool
+        default: true
+        description: Whether CylanceOPTICS is installed after CylancePROTECT on Windows.
+      cylance_install_retries:
+        type: int
+        default: 5
+        description: Tries of each Cylance install on Windows; Windows Installer refuses it while another install runs.
+      cylance_install_delay:
+        type: int
+        default: 60
+        description: Seconds between tries of a Cylance install on Windows.
+      cylance_protect_version:
+        type: str
+        default: "3.5.1000.7405"
+        description: CylancePROTECT release for Windows builds above cylance_windows_legacy_max_build.
+      cylance_protect_installer:
+        type: str
+        default: CylanceProtect_x64.msi
+        description: File name of that CylancePROTECT installer.
+      cylance_optics_version:
+        type: str
+        default: "3.5.7405.0"
+        description: CylanceOPTICS release for Windows builds above cylance_windows_legacy_max_build.
+      cylance_optics_installer:
+        type: str
+        default: CylanceOptics_x64.msi
+        description: File name of that CylanceOPTICS installer.
+      cylance_windows_legacy_max_build:
+        type: int
+        default: 14393
+        description: Newest Windows build that takes the legacy installers (Windows Server 2016 and older).
+      cylance_protect_legacy_version:
+        type: str
+        default: "3.3.1001.5"
+        description: CylancePROTECT release for legacy Windows builds.
+      cylance_protect_legacy_installer:
+        type: str
+        default: "CylanceProtect_{{ cylance_protect_legacy_version }}_x64.msi"
+        description: File name of the legacy CylancePROTECT installer.
+      cylance_optics_legacy_version:
+        type: str
+        default: "3.3.3210"
+        description: CylanceOPTICS release for legacy Windows builds.
+      cylance_optics_legacy_installer:
+        type: str
+        default: "CylanceOptics{{ cylance_optics_legacy_version }}_x64.msi"
+        description: File name of the legacy CylanceOPTICS installer.
+      cylance_windows_staging:
+        type: str
+        default: 'C:\Windows\Temp\cylance'
+        description: Windows directory the Cylance installers are downloaded to; removed after the install.
+      cylance_windows_protect_path:
+        type: str
+        default: 'C:\Program Files\Cylance\Desktop\CylanceSvc.exe'
+        description: File whose presence means CylancePROTECT is installed on Windows.
+      cylance_windows_optics_path:
+        type: str
+        default: 'C:\Program Files\Cylance\Optics\CyOptics.exe'
+        description: File whose presence means CylanceOPTICS is installed on Windows.
+      cylance_linux_version:
+        type: str
+        default: ""
+        description: CylancePROTECT release of the Linux archive.
+      cylance_linux_archive:
+        type: str
+        default: ""
+        description: File name of the CylancePROTECT .tgz for the node's distribution; it holds the open driver, the driver, the agent and the UI packages.
+      cylance_linux_file:
+        type: dict
+        description: The Linux Cylance archive described as app, version, variant and name for the shared installer_url pattern.
+      cylance_linux_staging:
+        type: str
+        default: /tmp/cylance
+        description: Linux directory the archive is downloaded to and extracted in; removed after the install.
+      cylance_linux_config_dir:
+        type: str
+        default: /opt/cylance
+        description: Directory config_defaults.txt is written to before the install.
+      cylance_linux_zone:
+        type: str
+        default: ""
+        description: Zone the Linux device joins (VenueZone); empty leaves the line out.
+      cylance_linux_config:
+        type: dict
+        description: Lines of config_defaults.txt as key and value; defaults to InstallToken, SelfProtectionLevel 2, LogLevel 2, UiMode 2 and the zone.
+      cylance_linux_install_ui:
+        type: bool
+        default: false
+        description: Whether the CylancePROTECT UI package is installed on Linux.
+      cylance_linux_package_name:
+        type: str
+        description: Package whose presence means CylancePROTECT is installed on Linux; cylance-protect on Debian, CylancePROTECT on RedHat.
+      cylance_linux_package_patterns:
+        type: list
+        elements: str
+        description: File patterns of the Linux packages in install order (open driver, driver, agent, then the UI when wanted).
+      scantools_download_environment:
+        type: dict
+        description: Environment of the scan tool downloads; carries http_proxy and https_proxy when use_proxy is true.
+      scantools_update_environment:
+        type: dict
+        description: Environment of the signature updates; carries HTTP_PROXY and HTTPS_PROXY when use_proxy is true, the form thor-lite-util reads.
+      scantools_packages:
+        type: list
+        elements: str
+        default: [chkrootkit, rkhunter, yara, unhide, lynis, curl, unzip]
+        description: Distribution packages of the scan tool set; remove a name to leave that tool out, an empty list installs none.
+      scantools_install_loki:
+        type: bool
+        default: true
+        description: Whether Loki-RS is installed; it is passed over on a node whose C library is older than scantools_loki_min_glibc.
+      scantools_loki_version:
+        type: str
+        default: "2.13.1"
+        description: Loki-RS release to install.
+      scantools_loki_url:
+        type: str
+        description: Download URL of the Loki-RS release archive; built from scantools_loki_version.
+      scantools_loki_dir:
+        type: str
+        default: /opt/loki
+        description: Directory Loki-RS is installed in.
+      scantools_loki_min_glibc:
+        type: str
+        default: "2.39"
+        description: Oldest C library the Loki-RS release binary runs on.
+      scantools_loki_update:
+        type: bool
+        default: true
+        description: Whether loki-util update runs after the install.
+      scantools_install_yara_rules:
+        type: bool
+        default: true
+        description: Whether the YARA Forge core rules are installed.
+      scantools_yara_rules_release:
+        type: str
+        default: "20261206"
+        description: YARA Forge release of the core rule set.
+      scantools_yara_rules_url:
+        type: str
+        description: Download URL of the YARA Forge core rules zip; built from scantools_yara_rules_release.
+      scantools_yara_dir:
+        type: str
+        default: /opt/yara
+        description: Directory the YARA Forge rules are extracted in.
+      scantools_yara_rules_file:
+        type: str
+        default: /opt/yara/packages/core/yara-rules-core.yar
+        description: Rule file whose presence means the YARA Forge rules are installed.
+      scantools_install_thor:
+        type: bool
+        default: true
+        description: Whether THOR Lite is installed; it needs scantools_thor_licence.
+      scantools_thor_product:
+        type: str
+        default: thor-lite
+        description: Product (app) segment of the shared installer_url pattern for the THOR Lite files.
+      scantools_thor_variant:
+        type: str
+        default: release
+        description: Patch (variant) segment of the shared installer_url pattern for the THOR Lite files.
+      scantools_thor_version:
+        type: str
+        default: "10.7.34"
+        description: THOR Lite release to install.
+      scantools_thor_archive:
+        type: str
+        default: "thor-lite-linux_{{ scantools_thor_version }}.zip"
+        description: File name of the THOR Lite archive.
+      scantools_thor_licence:
+        type: str
+        default: ""
+        description: File name of the THOR Lite licence; it sits beside the archive in the installer store and lands beside the binaries.
+      scantools_thor_dir:
+        type: str
+        default: /opt/thor
+        description: Directory THOR Lite is installed in.
+      scantools_thor_update:
+        type: bool
+        default: true
+        description: Whether thor-lite-util update runs after the install.
+      scantools_install_script:
+        type: bool
+        default: true
+        description: Whether the scan menu script is placed on the node.
+      scantools_script_path:
+        type: str
+        default: /usr/local/sbin/scan
+        description: Where the scan menu script is placed.

@@ -32,3 +32,23 @@
     - name: "Including ClamAV installation for Linux"
       ansible.builtin.include_tasks: clamav/linux.yml
       when: ansible_os_family == 'Debian' or ansible_os_family == 'RedHat'
+
+    - name: "Including Arctic Wolf installation for Windows"
+      ansible.builtin.include_tasks: arcticwolf/windows.yml
+      when: ansible_os_family == 'Windows'
+
+    - name: "Including Arctic Wolf installation for Linux"
+      ansible.builtin.include_tasks: arcticwolf/linux.yml
+      when: ansible_os_family == 'Debian' or ansible_os_family == 'RedHat'
+
+    - name: "Including Cylance installation for Windows"
+      ansible.builtin.include_tasks: cylance/windows.yml
+      when: ansible_os_family == 'Windows'
+
+    - name: "Including Cylance installation for Linux"
+      ansible.builtin.include_tasks: cylance/linux.yml
+      when: ansible_os_family == 'Debian' or ansible_os_family == 'RedHat'
+
+    - name: "Including the scan tools installation for Linux"
+      ansible.builtin.include_tasks: scantools/linux.yml
+      when: ansible_os_family == 'Debian'
