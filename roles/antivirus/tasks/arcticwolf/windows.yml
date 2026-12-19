@@ -18,6 +18,9 @@
       ansible.windows.win_file:
         path: "{{ arcticwolf_windows_staging }}"
         state: directory
+      register: arcticwolf_staging_result
+      until: arcticwolf_staging_result is not failed
+      retries: 3
 
     - name: "Downloading the Arctic Wolf Agent installer and its customer file"
       vars:
@@ -112,6 +115,9 @@
       ansible.windows.win_file:
         path: "{{ arcticwolf_windows_staging }}"
         state: absent
+      register: arcticwolf_cleanup_result
+      until: arcticwolf_cleanup_result is not failed
+      retries: 3
 
     - name: "Reporting the Arctic Wolf Agent state"
       ansible.builtin.debug:

@@ -45,6 +45,9 @@
       ansible.windows.win_file:
         path: "{{ cylance_windows_staging }}"
         state: directory
+      register: cylance_staging_result
+      until: cylance_staging_result is not failed
+      retries: 3
 
     - name: "Downloading the CylancePROTECT installer"
       vars:
@@ -119,6 +122,9 @@
       ansible.windows.win_file:
         path: "{{ cylance_windows_staging }}"
         state: absent
+      register: cylance_cleanup_result
+      until: cylance_cleanup_result is not failed
+      retries: 3
 
     - name: "Reporting the Cylance state"
       ansible.builtin.debug:
