@@ -1,0 +1,34 @@
+---
+- name: Prepare
+  hosts: etc_hosts
+  become: true
+  gather_facts: false
+  vars:
+    tab: "\t"
+  tasks:
+    - name: "Dropping docker's bind mount over /etc/hosts"
+      ansible.builtin.command: umount /etc/hosts
+      register: hostname_test_umount
+      changed_when: hostname_test_umount.rc == 0
+      failed_when:
+        - hostname_test_umount.rc != 0
+        - "'not mounted' not in hostname_test_umount.stderr"
+
+    - name: "Seeding /etc/hosts with the machine's names and service aliases on the loopback lines"
+      ansible.builtin.copy:
+        dest: /etc/hosts
+        mode: "0644"
+        content: |
+          127.0.0.1{{ tab }}localhost startcloud-hostname-test.example.com startcloud-hostname-test
+          127.0.1.1{{ tab }}debian12.localdomain{{ tab }}debian12
+          127.0.0.1   localhost
+          127.0.0.1{{ tab }}vagrant.postgres postgres
+          127.0.0.1{{ tab }}localhost vagrant.authserver
+
+          # The following lines are desirable for IPv6 capable hosts
+          ::1     localhost ip6-localhost ip6-loopback
+          ff02::1 ip6-allnodes
+          ff02::2 ip6-allrouters
+          # BEGIN SHI ANSIBLE MANAGED HOST ENTRIES
+          127.0.0.1 vagrant.asterisk
+          # END SHI ANSIBLE MANAGED HOST ENTRIES
