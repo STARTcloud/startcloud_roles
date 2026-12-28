@@ -1,0 +1,5 @@
+---
+- name: "Ensuring iperf3 is installed"
+  community.general.pkg5:
+    name: "{{ speedtest_package }}"
+    state: present

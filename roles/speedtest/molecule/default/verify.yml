@@ -1,0 +1,31 @@
+---
+- name: Verify
+  hosts: all
+  become: true
+  gather_facts: true
+  tasks:
+    - name: "Gathering package facts"
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: "Asserting the iperf3 package is installed"
+      ansible.builtin.assert:
+        that:
+          - "'iperf3' in ansible_facts.packages"
+        fail_msg: "iperf3 is not installed"
+        success_msg: "iperf3 is installed"
+
+    - name: "Gathering service facts"
+      ansible.builtin.service_facts:
+
+    - name: "Asserting the iperf3 listener is running and enabled"
+      ansible.builtin.assert:
+        that:
+          - "'iperf3.service' in ansible_facts.services"
+          - ansible_facts.services['iperf3.service'].state == 'running'
+          - ansible_facts.services['iperf3.service'].status == 'enabled'
+        fail_msg: >-
+          Expected iperf3.service to be running and enabled, got
+          state={{ ansible_facts.services['iperf3.service'].state | default('absent') }}
+          status={{ ansible_facts.services['iperf3.service'].status | default('absent') }}
+        success_msg: "iperf3.service is running and enabled"

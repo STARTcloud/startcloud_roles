@@ -1,0 +1,35 @@
+---
+- name: "Block to test only from the hosts that send"
+  when: inventory_hostname in speedtest_senders
+  block:
+    - name: "Testing the host against each listener"
+      ansible.builtin.command:
+        argv:
+          - iperf3
+          - -c
+          - "{{ hostvars[speedtest_target].ansible_host | default(speedtest_target) }}"
+          - -t
+          - "10"
+          - -P
+          - "4"
+      loop: "{{ speedtest_listeners | reject('equalto', inventory_hostname) | list }}"
+      loop_control:
+        loop_var: speedtest_target
+      register: speedtest_run
+      changed_when: false
+      failed_when: false
+
+    - name: "Clearing the results of an earlier test"
+      ansible.builtin.set_fact:
+        speedtest_results: {}
+
+    - name: "Recording the receiver sum of each test"
+      ansible.builtin.set_fact:
+        speedtest_results: >-
+          {{ speedtest_results | combine({speedtest_test.speedtest_target:
+               ((speedtest_test.stdout_lines | default([]) | select('search', 'SUM.*receiver') | first | default('')).split()[5:7]
+                | join(' ')) | default('FAILED', true)}) }}
+      loop: "{{ speedtest_run.results }}"
+      loop_control:
+        loop_var: speedtest_test
+        label: "{{ speedtest_test.speedtest_target }}"

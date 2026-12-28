@@ -1,0 +1,22 @@
+---
+galaxy_info:
+  role_name: speedtest
+  author: Mark Gilbert
+  description: Installs iperf3, runs its listener service, and measures every host against every listener with one fixed iperf3 command, one test at a time.
+  company: STARTcloud
+  issue_tracker_url: https://github.com/STARTcloud/startcloud_roles/issues
+  license: GPL-2.0-or-later
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Debian
+      versions: ["bookworm", "trixie"]
+    - name: Solaris
+      versions: ["11.4"]
+  galaxy_tags:
+    - iperf3
+    - network
+    - throughput
+    - speedtest
+dependencies: []
+collections:
+  - startcloud.startcloud_roles

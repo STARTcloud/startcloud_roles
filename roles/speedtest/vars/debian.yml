@@ -1,0 +1,3 @@
+---
+speedtest_package: iperf3
+speedtest_service: iperf3

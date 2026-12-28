@@ -1,0 +1,10 @@
+---
+run_tasks: true
+
+speedtest_enabled: true
+speedtest_senders: "{{ ansible_play_hosts_all }}"
+speedtest_listeners: >-
+  {{ ansible_play_hosts_all
+     | select('in', hostvars | dict2items | selectattr('value.speedtest_listening', 'defined')
+       | selectattr('value.speedtest_listening') | map(attribute='key') | list)
+     | list }}

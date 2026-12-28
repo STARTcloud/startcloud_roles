@@ -108,6 +108,65 @@
       run_tasks: false
     - role: startcloud.startcloud_roles.antivirus
 
+- name: Start the speed test listener on every host
+  hosts: hypervisors
+  serial: 1
+  any_errors_fatal: true
+  become: true
+  gather_facts: true
+  tags: [speedtest]
+  roles:
+    - role: startcloud.startcloud_roles.speedtest
+
+- name: Test every host against every listener, one test at a time
+  hosts: hypervisors
+  serial: 1
+  become: true
+  gather_facts: false
+  tags: [speedtest]
+  tasks:
+    - name: "Testing the host against every listener"
+      ansible.builtin.include_role:
+        name: startcloud.startcloud_roles.speedtest
+        tasks_from: test.yml
+
+- name: Report the speed test
+  hosts: controllers
+  run_once: true
+  gather_facts: false
+  tags: [speedtest]
+  tasks:
+    - name: "Collecting the hosts that ran the test"
+      ansible.builtin.set_fact:
+        speedtest_report_senders: >-
+          {{ hostvars | dict2items | selectattr('value.speedtest_results', 'defined') | map(attribute='key') | list }}
+
+    - name: "Collecting the receiver sums of every sender and listener"
+      ansible.builtin.set_fact:
+        speedtest_report: >-
+          {{ dict(speedtest_report_senders | zip(speedtest_report_senders | map('extract', hostvars, 'speedtest_results'))) }}
+
+    - name: "Reporting the speed test"
+      ansible.builtin.debug:
+        msg:
+          receiver_sums: "{{ speedtest_report }}"
+
+    - name: "Mailing the speed test"
+      community.general.mail:
+        host: "{{ maintenance_mail_host }}"
+        port: "{{ maintenance_mail_port }}"
+        username: "{{ maintenance_mail_username }}"
+        password: "{{ maintenance_mail_password }}"
+        secure: try
+        from: "{{ maintenance_mail_from }}"
+        to: "{{ maintenance_mail_to }}"
+        subject: "{{ maintenance_name | default(inventory_hostname) }}: speed test"
+        body: |-
+          Every sender ran iperf3 -c <listener> -t 10 -P 4 against every listener, one test at a time; each value is the [SUM] receiver line. The log of the run is attached.
+
+          {{ speedtest_report | to_nice_yaml }}
+        attach: "{{ [lookup('env', 'ANSIBLE_LOG_PATH')] | select | list }}"
+
 - name: Open the maintenance window
   hosts: controllers
   run_once: true

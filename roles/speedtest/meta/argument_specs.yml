@@ -1,0 +1,32 @@
+---
+argument_specs:
+  main:
+    short_description: Install iperf3 and run its listener
+    description:
+      - >-
+        Installs iperf3; on Debian it starts and enables the iperf3 listener service on port 5201, or stops and
+        disables it, as speedtest_enabled says, and records the host as a listener in speedtest_listening.
+      - On OmniOS it installs the iperf package and starts no listener; the package ships no service.
+      - >-
+        The tasks file test.yml runs iperf3 -c <listener address> -t 10 -P 4 from each host of speedtest_senders
+        against every listener but itself, one after another, and records the [SUM] receiver value of each test, or
+        FAILED, in the fact speedtest_results, keyed by the listener's inventory name. A play that runs it with
+        serial 1 keeps one test on the network at a time.
+    author: Mark Gilbert
+    options:
+      run_tasks:
+        type: bool
+        default: true
+        description: Master gate — when false the role loads its vars but runs no tasks.
+      speedtest_enabled:
+        type: bool
+        default: true
+        description: Whether the iperf3 listener service is started and enabled (false stops and disables it).
+      speedtest_senders:
+        type: list
+        elements: str
+        description: Inventory names test.yml runs the test from; defaults to every host of the play.
+      speedtest_listeners:
+        type: list
+        elements: str
+        description: Inventory names test.yml measures against, addressed by their ansible_host; defaults to every host of the play that carries speedtest_listening.
