@@ -271,3 +271,9 @@
   when:
     - ssl_opnsense_check.stat.exists
     - ssl_dns01_certs | length > 0
+
+- name: "Deploying the controller store certificate on OPNsense"
+  ansible.builtin.include_tasks: freebsd-opnsense-store.yml
+  when:
+    - ssl_opnsense_check.stat.exists
+    - ssl_opnsense_store_cert | bool

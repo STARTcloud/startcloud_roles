@@ -183,6 +183,10 @@ argument_specs:
         type: str
         default: letsencrypt-production-2
         description: ACME server profile name used by the appliance acme package.
+      ssl_opnsense_store_cert:
+        type: bool
+        default: false
+        description: Store the certificate of the controller certificate store in the OPNsense trust store and point the web GUI at it.
       ssl_opnsense_environment:
         type: str
         description: ACME client environment on OPNsense, prod or stg; follows letsencrypt_staging_enabled.

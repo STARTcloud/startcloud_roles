@@ -85,6 +85,7 @@ ssl_appliance_cert_dir: /conf/acme
 ssl_appliance_tools_dir: /conf/ansible/tools
 ssl_appliance_keytool: /usr/local/openjdk8-jre/bin/keytool
 ssl_acme_cleanup: false
+ssl_opnsense_store_cert: false
 ssl_acme_account_name: CHANGEME
 ssl_acme_account_email: changeme@example.com
 ssl_acme_account_key: "{{ vault_ssl_acme_account_key | default('CHANGEME') }}"

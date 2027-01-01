@@ -1,0 +1,86 @@
+<?php
+
+require_once('config.inc');
+require_once('script/load_phalcon.php');
+
+use OPNsense\Core\Config;
+use OPNsense\Trust\Ca;
+use OPNsense\Trust\Cert;
+
+function first_certificate(string $pem): string
+{
+    if (preg_match('/-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----/s', $pem, $match) !== 1) {
+        return '';
+    }
+    return $match[0] . "\n";
+}
+
+$descr = (string)getenv('SSL_STORE_DESCR');
+$crt = first_certificate((string)@file_get_contents((string)getenv('SSL_STORE_CERT')));
+$prv = (string)@file_get_contents((string)getenv('SSL_STORE_KEY'));
+$ca = first_certificate((string)@file_get_contents((string)getenv('SSL_STORE_CA')));
+
+if ($descr === '' || $crt === '' || $prv === '') {
+    fwrite(STDERR, "opnsense_store_cert: the description, the certificate or the key is missing\n");
+    exit(1);
+}
+
+$changed = false;
+$refid = '';
+
+Config::getInstance()->lock();
+try {
+    $caref = '';
+    if ($ca !== '') {
+        $caModel = new Ca();
+        foreach ($caModel->ca->iterateItems() as $item) {
+            if (trim((string)base64_decode((string)$item->crt)) === trim($ca)) {
+                $caref = (string)$item->refid;
+                break;
+            }
+        }
+        if ($caref === '') {
+            $item = $caModel->ca->Add();
+            $item->refid = uniqid();
+            $item->descr = $descr . ' CA';
+            $item->crt = base64_encode($ca);
+            $caref = (string)$item->refid;
+            $caModel->serializeToConfig(false, true);
+            $changed = true;
+        }
+    }
+
+    $certModel = new Cert();
+    $found = null;
+    foreach ($certModel->cert->iterateItems() as $item) {
+        if ((string)$item->descr === $descr) {
+            $found = $item;
+            break;
+        }
+    }
+    if ($found === null) {
+        $found = $certModel->cert->Add();
+        $found->refid = uniqid();
+        $found->descr = $descr;
+        $changed = true;
+    }
+    if ((string)$found->crt !== base64_encode($crt) || (string)$found->prv !== base64_encode($prv)) {
+        $found->crt = base64_encode($crt);
+        $found->prv = base64_encode($prv);
+        $changed = true;
+    }
+    if ($caref !== '' && (string)$found->caref !== $caref) {
+        $found->caref = $caref;
+        $changed = true;
+    }
+    $refid = (string)$found->refid;
+
+    if ($changed) {
+        $certModel->serializeToConfig(false, true);
+        Config::getInstance()->save();
+    }
+} finally {
+    Config::getInstance()->unlock();
+}
+
+echo json_encode(['changed' => $changed, 'refid' => $refid]), "\n";

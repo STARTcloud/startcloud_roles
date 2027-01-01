@@ -1,0 +1,70 @@
+---
+- name: "Reading the host name of the firewall"
+  ansible.builtin.command: hostname -s
+  register: ssl_opnsense_store_hostname
+  changed_when: false
+  check_mode: false
+
+- name: "Setting the names of the store certificate"
+  ansible.builtin.set_fact:
+    ssl_appliance_hostname: "{{ ssl_opnsense_store_hostname.stdout }}"
+    ssl_appliance_fqdn: "{{ ssl_opnsense_store_hostname.stdout }}.{{ settings.domain }}"
+
+- name: "Creating the certificate and tools directories"
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ ssl_appliance_tools_dir }}"
+    - "{{ ssl_appliance_cert_dir }}"
+    - "{{ ssl_appliance_cert_dir }}/{{ ssl_appliance_hostname }}"
+
+- name: "Placing the certificate"
+  ansible.builtin.copy:
+    src: "{{ cert_dir }}/{{ ssl_appliance_fqdn }}/host.pem"
+    dest: "{{ ssl_appliance_cert_dir }}/{{ ssl_appliance_hostname }}/{{ ssl_appliance_fqdn }}.cer"
+    mode: "0644"
+
+- name: "Placing the private key"
+  ansible.builtin.copy:
+    src: "{{ cert_dir }}/{{ ssl_appliance_fqdn }}/host.key"
+    dest: "{{ ssl_appliance_cert_dir }}/{{ ssl_appliance_hostname }}/{{ ssl_appliance_fqdn }}.key"
+    mode: "0600"
+
+- name: "Placing the CA certificate"
+  ansible.builtin.copy:
+    src: "{{ cert_dir }}/{{ ssl_appliance_fqdn }}/cacert.pem"
+    dest: "{{ ssl_appliance_cert_dir }}/{{ ssl_appliance_hostname }}/cacert.pem"
+    mode: "0644"
+
+- name: "Placing the certificate store tool"
+  ansible.builtin.template:
+    src: opnsense_store_cert.php.j2
+    dest: "{{ ssl_appliance_tools_dir }}/opnsense_store_cert.php"
+    mode: "0700"
+
+- name: "Placing the web GUI certificate tool"
+  ansible.builtin.template:
+    src: opnsense_webgui_cert.php.j2
+    dest: "{{ ssl_appliance_tools_dir }}/opnsense_webgui_cert.php"
+    mode: "0700"
+
+- name: "Storing in the trust store the certificate of {{ ssl_appliance_fqdn }}"
+  ansible.builtin.command: "php {{ ssl_appliance_tools_dir }}/opnsense_store_cert.php"
+  environment:
+    SSL_STORE_DESCR: "{{ ssl_appliance_fqdn }} (Ansible)"
+    SSL_STORE_CERT: "{{ ssl_appliance_cert_dir }}/{{ ssl_appliance_hostname }}/{{ ssl_appliance_fqdn }}.cer"
+    SSL_STORE_KEY: "{{ ssl_appliance_cert_dir }}/{{ ssl_appliance_hostname }}/{{ ssl_appliance_fqdn }}.key"
+    SSL_STORE_CA: "{{ ssl_appliance_cert_dir }}/{{ ssl_appliance_hostname }}/cacert.pem"
+  register: ssl_opnsense_store
+  changed_when: (ssl_opnsense_store.stdout | from_json).changed
+  when: not ansible_check_mode
+
+- name: "Pointing the web GUI at {{ ssl_appliance_fqdn }}"
+  ansible.builtin.command: "php {{ ssl_appliance_tools_dir }}/opnsense_webgui_cert.php"
+  environment:
+    SSL_WEBGUI_REFID: "{{ (ssl_opnsense_store.stdout | from_json).refid }}"
+  register: ssl_opnsense_store_webgui
+  changed_when: (ssl_opnsense_store_webgui.stdout | from_json).changed
+  when: not ansible_check_mode
